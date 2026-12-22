@@ -253,7 +253,11 @@ export class ProfileComponent implements OnInit {
       : this.loginService.changePassword(requestData);
 
     requestPromise
-      .then(() => {
+      .then(response => {
+        this.loginStreamService.replaceTokens(
+          response?.token,
+          response?.refreshToken
+        );
         this.snackbarService.openSnackbarWithAction(
           this.isGoogleOnlyAccount
             ? 'Password set successfully!'

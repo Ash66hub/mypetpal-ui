@@ -1,7 +1,11 @@
-import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import {
+  HttpErrorResponse,
+  HttpEvent,
+  HttpInterceptorFn
+} from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { EMPTY, from, throwError } from 'rxjs';
+import { EMPTY, Observable, from, throwError } from 'rxjs';
 import { switchMap, catchError } from 'rxjs/operators';
 import { LoginStreamService } from '../login/login-service/login-stream.service';
 
@@ -29,14 +33,14 @@ export const httpInterceptor: HttpInterceptorFn = (req, next) => {
     return next(req);
   }
 
-  let token = loginStreamService.getToken();
-
-  if (!token || loginStreamService.isTokenExpired()) {
+  const renewAndSend = (
+    rejectedToken?: string
+  ): Observable<HttpEvent<unknown>> => {
     const userId = localStorage.getItem('userId');
     const refreshToken = loginStreamService.getRefreshToken();
 
     if (refreshToken && userId) {
-      return from(loginStreamService.refreshAccessToken()).pipe(
+      return from(loginStreamService.refreshAccessToken(rejectedToken)).pipe(
         // Must stay above switchMap, so it only sees errors from the refresh
         catchError(error => {
           if (isSessionRejected(error)) {
@@ -59,8 +63,14 @@ export const httpInterceptor: HttpInterceptorFn = (req, next) => {
       // No refresh token available — redirect to login
       loginStreamService.logout();
       router.navigate(['/login']);
-      return from([]);
+      return EMPTY;
     }
+  };
+
+  const token = loginStreamService.getToken();
+
+  if (!token || loginStreamService.isTokenExpired()) {
+    return renewAndSend();
   }
 
   const clonedReq = req.clone({
@@ -69,5 +79,13 @@ export const httpInterceptor: HttpInterceptorFn = (req, next) => {
     }
   });
 
-  return next(clonedReq);
+  // An unexpired token can still be revoked. A 401 means the request didn't
+  // run, so it is safe to send once more with a new token.
+  return next(clonedReq).pipe(
+    catchError(error =>
+      error instanceof HttpErrorResponse && error.status === 401
+        ? renewAndSend(token)
+        : throwError(() => error)
+    )
+  );
 };

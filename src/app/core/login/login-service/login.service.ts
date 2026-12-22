@@ -51,7 +51,9 @@ export class LoginService {
   }
 
   public getUser(userId: string): Promise<User> {
-    const url = `${this.apiUrl}Users/${userId}`;
+    // Callers pass either the numeric userId or the string id
+    const path = /^\d+$/.test(userId) ? userId : `id/${userId}`;
+    const url = `${this.apiUrl}Users/${path}`;
 
     return lastValueFrom(this.http.get<User>(url)).catch(error => {
       console.error(`Error fetching user with ID: ${userId}`, error);
