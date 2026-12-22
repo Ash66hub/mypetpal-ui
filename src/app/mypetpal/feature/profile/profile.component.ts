@@ -179,6 +179,16 @@ export class ProfileComponent implements OnInit {
       return;
     }
 
+    // Saving replaces every setting, so it needs the saved ones to start from
+    if (!this.userSettings) {
+      this.isSavingMusicPreference = false;
+      this.snackbarService.openSnackbarWithAction(
+        "Your settings hadn't loaded. Please try again."
+      );
+      this.loadUserSettings(this.currentUser.userId.toString());
+      return;
+    }
+
     const settingsToSave: UserSettings = {
       userId: parseInt(this.currentUser.userId.toString(), 10),
       lastPetX: this.userSettings?.lastPetX ?? 1000,

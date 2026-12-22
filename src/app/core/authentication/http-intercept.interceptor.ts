@@ -1,18 +1,18 @@
-import { HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { from, throwError } from 'rxjs';
+import { EMPTY, from, throwError } from 'rxjs';
 import { switchMap, catchError } from 'rxjs/operators';
-import { HttpRequest, HttpHandlerFn, HttpEvent } from '@angular/common/http';
 import { LoginStreamService } from '../login/login-service/login-stream.service';
-import {
-  LoginService,
-  RefreshResponse
-} from '../login/login-service/login.service';
+
+// The refresh endpoint answers 400 or 401 for a bad session. Anything else
+// (offline, cold start, 5xx) says nothing about whether the session is valid.
+const isSessionRejected = (error: unknown): boolean =>
+  error instanceof HttpErrorResponse &&
+  (error.status === 400 || error.status === 401);
 
 export const httpInterceptor: HttpInterceptorFn = (req, next) => {
   const loginStreamService = inject(LoginStreamService);
-  const loginService = inject(LoginService);
   const router = inject(Router);
 
   // Skip token injection only for truly anonymous endpoints.
@@ -36,29 +36,24 @@ export const httpInterceptor: HttpInterceptorFn = (req, next) => {
     const refreshToken = loginStreamService.getRefreshToken();
 
     if (refreshToken && userId) {
-      return from(loginService.getToken(userId, refreshToken)).pipe(
-        switchMap((response: RefreshResponse) => {
-          // Store both the new access token AND the rotated refresh token
-          localStorage.setItem('token', response.token);
-          localStorage.setItem('refreshToken', response.refreshToken);
-          // Update expiration
-          const expiresIn = 60 * 60 * 1000;
-          localStorage.setItem(
-            'tokenExpiration',
-            (Date.now() + expiresIn).toString()
-          );
-
-          const clonedReq = req.clone({
-            setHeaders: { Authorization: `Bearer ${response.token}` }
-          });
-
-          return next(clonedReq);
-        }),
+      return from(loginStreamService.refreshAccessToken()).pipe(
+        // Must stay above switchMap, so it only sees errors from the refresh
         catchError(error => {
-          loginStreamService.logout();
-          router.navigate(['/login']);
-          return from([]);
-        })
+          if (isSessionRejected(error)) {
+            loginStreamService.logout();
+            router.navigate(['/login']);
+            return EMPTY;
+          }
+
+          return throwError(() => error);
+        }),
+        switchMap(newToken =>
+          next(
+            req.clone({
+              setHeaders: { Authorization: `Bearer ${newToken}` }
+            })
+          )
+        )
       );
     } else {
       // No refresh token available — redirect to login

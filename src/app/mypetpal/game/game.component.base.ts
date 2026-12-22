@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import * as Phaser from 'phaser';
 import { Router, ActivatedRoute } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Subscription, retry, timer } from 'rxjs';
 import { PetStreamService } from '../feature/pet/pet-service/pet-stream.service';
 import { PetService } from '../feature/pet/pet-service/pet.service';
 import { Pet, RoomKey } from '../feature/pet/pet';
@@ -34,6 +34,8 @@ import { GameSidePanelsComponent } from './components/game-side-panels/game-side
 import { GameTutorialService } from './services/game-tutorial.service';
 import { JoystickEvent } from './components/mobile-joystick/mobile-joystick.component';
 
+const DECOR_RETRY_INTERVAL_MS = 5000;
+
 @Directive()
 export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('sidePanels') sidePanels?: GameSidePanelsComponent;
@@ -52,6 +54,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public isSavingRoom = false;
   public isCameraLockedToPet = true;
   public toastMessage: string | null = null;
+  private decorLoadSub?: Subscription;
+  private isPlacementSaveQueued = false;
   private toastTimeout: any;
 
   public currentPlayerLevel = 1;
@@ -220,6 +224,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.resetRoomLayout();
     this.stopSnapshotRoaming();
 
     if (this.game) {
@@ -275,6 +280,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   @HostListener('window:debug-toggled')
   onDebugToggled(): void {
+    this.resetRoomLayout();
     if (this.game) {
       this.game.destroy(true);
     }
@@ -890,6 +896,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
+    if (!this.decorService.isRoomLoaded()) {
+      this.showToast('Your room is still loading. Please wait a moment.');
+      return;
+    }
+
     const container = document.getElementById('game-container');
     if (!container) {
       return;
@@ -950,8 +961,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.addDecor(item, worldPoint.x, worldPoint.y);
-    this.saveRoomLayout();
+    this.addDecor(item, worldPoint.x, worldPoint.y, 'SE', () =>
+      this.queuePlacementSave()
+    );
 
     if (this.scene) {
       this.scene.input.activePointer.isDown = false;
@@ -1128,6 +1140,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private async initialize(): Promise<void> {
+    this.resetRoomLayout();
     const { isHomeViewMode, roomOwnerId, roomOwnerUsername } =
       this.resolveRouteContext();
     this.isHomeViewMode = isHomeViewMode;
@@ -1292,6 +1305,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     roomOwnerId: string,
     roomOwnerUsername: string | null
   ): Promise<void> {
+    this.resetRoomLayout();
     this.stopSnapshotRoaming();
 
     if (this.activeRoomId) {
@@ -2039,11 +2053,29 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.saveRoomLayout();
   }
 
+  private resetRoomLayout(): void {
+    this.decorLoadSub?.unsubscribe();
+    this.decorService.isRoomLoaded.set(false);
+  }
+
   private loadSavedDecor(): void {
+    this.resetRoomLayout();
     const targetUserId = this.roomOwnerId || localStorage.getItem('userId');
     if (!targetUserId) return;
 
-    this.decorService.getSavedDecor(parseInt(targetUserId)).subscribe({
+    const savedDecor$ = this.decorService
+      .getSavedDecor(parseInt(targetUserId))
+      .pipe(
+        retry({
+          delay: err => {
+            console.error('Failed to load decor, retrying:', err);
+            this.showToast('Unable to load the room. Retrying...');
+            return timer(DECOR_RETRY_INTERVAL_MS);
+          }
+        })
+      );
+
+    this.decorLoadSub = savedDecor$.subscribe({
       next: instances => {
         if (!instances || instances.length === 0) {
           this.decorManagerService.refreshDecorCounts(this.decorSprites);
@@ -2076,17 +2108,25 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
             this.addDecor(item, x, y, rotation, onDecorAdded);
           }
         );
-      },
-      error: err => {
-        console.error('Failed to load decor:', err);
-        this.decorService.isRoomLoaded.set(true);
       }
+    });
+  }
+
+  // One image load can finish several drops, and overlapping saves can duplicate the room
+  private queuePlacementSave(): void {
+    if (this.isPlacementSaveQueued) return;
+    this.isPlacementSaveQueued = true;
+    queueMicrotask(() => {
+      this.isPlacementSaveQueued = false;
+      this.saveRoomLayout();
     });
   }
 
   private saveRoomLayout(): void {
     const userId = localStorage.getItem('userId');
     if (!userId || !this.decorSprites || this.isVisiting) return;
+    // A save replaces the whole room, so never save one that hasn't fully loaded
+    if (!this.decorService.isRoomLoaded()) return;
 
     this.decorManagerService.refreshDecorCounts(this.decorSprites);
     const instances = this.decorManagerService.getDecorInstances(
@@ -2401,6 +2441,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         },
         onDecorUpdated: instances => {
           if (this.roomOwnerId) {
+            // This layout supersedes any initial load that is still retrying
+            this.decorLoadSub?.unsubscribe();
+            this.decorService.isRoomLoaded.set(true);
             this.decorManagerService.clearAllDecor(this.decorSprites);
             this.decorManagerService.restoreDecorSnapshot(
               this.scene!,

@@ -1,8 +1,15 @@
 import { Component, OnInit } from '@angular/core';
 import { Router, NavigationEnd } from '@angular/router';
 import { LoginStreamService } from './core/login/login-service/login-stream.service';
-import { filter, finalize } from 'rxjs/operators';
+import { filter, finalize, first, takeUntil } from 'rxjs/operators';
+import { timer } from 'rxjs';
 import { HealthService } from './core/health/health.service';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { ServerInfoDialogComponent } from './shared/dialogs/server-info-dialog.component';
+import { PetStreamService } from './mypetpal/feature/pet/pet-service/pet-stream.service';
+
+// Requests sent during a cold start can still fail shortly after it's over
+const LATE_FAILURE_WINDOW_MS = 30000;
 
 @Component({
   selector: 'app-root',
@@ -15,11 +22,14 @@ export class AppComponent implements OnInit {
   isLoginPage = true;
   isServerDown = false;
   isHealthChecking = true;
+  private serverInfoDialog?: MatDialogRef<ServerInfoDialogComponent>;
 
   constructor(
     private router: Router,
     private loginStream: LoginStreamService,
-    private healthService: HealthService
+    private healthService: HealthService,
+    private dialog: MatDialog,
+    private petStream: PetStreamService
   ) {
     // Proactively check localStorage so the header doesn't flicker on load
     const token = localStorage.getItem('token');
@@ -28,12 +38,44 @@ export class AppComponent implements OnInit {
     this.isLoggedIn = !!(token && userId && refreshToken);
   }
 
+  openServerInfo(): void {
+    this.serverInfoDialog = this.dialog.open(ServerInfoDialogComponent, {
+      width: '420px',
+      maxWidth: 'calc(100vw - 32px)',
+      panelClass: 'custom-dialog-panel',
+      ariaLabel: 'Why the wait?'
+    });
+  }
+
+  private onServerReady(): void {
+    this.isServerDown = false;
+    this.serverInfoDialog?.close();
+
+    // These pages don't retry a failed load. Only reload if one did fail, as a
+    // slow health check alone would otherwise reload a working game in a loop.
+    this.petStream.loadFailed$
+      .pipe(
+        first(failed => failed),
+        takeUntil(timer(LATE_FAILURE_WINDOW_MS))
+      )
+      .subscribe(() => {
+        if (/^\/($|game|profile)/.test(location.pathname)) {
+          location.reload();
+        }
+      });
+  }
+
   ngOnInit(): void {
     this.healthService
       .checkServerHealth()
       .pipe(finalize(() => (this.isHealthChecking = false)))
       .subscribe(isHealthy => {
         this.isServerDown = !isHealthy;
+        if (!isHealthy) {
+          this.healthService
+            .waitUntilHealthy()
+            .subscribe(() => this.onServerReady());
+        }
       });
 
     // Check if we are on the login page

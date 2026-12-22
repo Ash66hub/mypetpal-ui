@@ -49,7 +49,10 @@ export class PetGuard implements CanActivate {
         return false;
       }
     } catch {
-      // If pet fetch fails, let them through to pet creation
+      // They may already have a pet, so don't offer another. The game shows
+      // the error, and sends them back here once it knows they have none.
+      this.router.navigate(['/game']);
+      return false;
     }
 
     return true;

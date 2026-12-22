@@ -10,6 +10,7 @@ import { SocialAuthService } from './social-auth.service';
 export class LoginStreamService {
   public currentUserStream = new BehaviorSubject<User>({});
   private readonly authSessionKey = 'authSessionActive';
+  private refreshInFlight?: Promise<string>;
 
   constructor(
     private loginService: LoginService,
@@ -97,6 +98,57 @@ export class LoginStreamService {
 
   public hasAuthenticatedSession(): boolean {
     return localStorage.getItem(this.authSessionKey) === 'true';
+  }
+
+  /**
+   * The API's refresh tokens are single-use, so only one refresh may run at a
+   * time: the promise covers this tab, the lock covers the other tabs.
+   */
+  public refreshAccessToken(): Promise<string> {
+    this.refreshInFlight ??= this.renewWithLock().finally(
+      () => (this.refreshInFlight = undefined)
+    );
+
+    return this.refreshInFlight;
+  }
+
+  private async renewWithLock(): Promise<string> {
+    // Web Locks is unavailable over plain http, e.g. testing on a LAN address
+    if (!navigator.locks) {
+      return this.renewAccessToken();
+    }
+
+    return await navigator.locks.request('mypetpal-token-refresh', () =>
+      this.renewAccessToken()
+    );
+  }
+
+  private async renewAccessToken(): Promise<string> {
+    // Another tab may have refreshed while this one waited for the lock
+    const token = this.getToken();
+    if (token && !this.isTokenExpired()) {
+      return token;
+    }
+
+    const userId = localStorage.getItem('userId');
+    const refreshToken = this.getRefreshToken();
+    if (!userId || !refreshToken) {
+      throw new Error('No session to refresh');
+    }
+
+    const response = await this.loginService.getToken(userId, refreshToken);
+
+    // Don't restore a session that was logged out or replaced in the meantime
+    if (this.getRefreshToken() !== refreshToken) {
+      throw new Error('Session changed during refresh');
+    }
+
+    this.storeTokensInlocalStorage(
+      response.token,
+      response.refreshToken,
+      userId
+    );
+    return response.token;
   }
 
   public async getCurrentUser(userId: string) {
