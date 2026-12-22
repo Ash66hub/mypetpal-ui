@@ -55,6 +55,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public isCameraLockedToPet = true;
   public toastMessage: string | null = null;
   private decorLoadSub?: Subscription;
+  private isPlacementSaveQueued = false;
   private toastTimeout: any;
 
   public currentPlayerLevel = 1;
@@ -960,8 +961,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.addDecor(item, worldPoint.x, worldPoint.y);
-    this.saveRoomLayout();
+    this.addDecor(item, worldPoint.x, worldPoint.y, 'SE', () =>
+      this.queuePlacementSave()
+    );
 
     if (this.scene) {
       this.scene.input.activePointer.isDown = false;
@@ -2107,6 +2109,16 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
           }
         );
       }
+    });
+  }
+
+  // One image load can finish several drops, and overlapping saves can duplicate the room
+  private queuePlacementSave(): void {
+    if (this.isPlacementSaveQueued) return;
+    this.isPlacementSaveQueued = true;
+    queueMicrotask(() => {
+      this.isPlacementSaveQueued = false;
+      this.saveRoomLayout();
     });
   }
 
