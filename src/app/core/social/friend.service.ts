@@ -5,6 +5,8 @@ import { Observable, Subject } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { DecorInstance } from '../decor/decor.service';
+import { buildHub, startHub } from '../authentication/hub-auth';
+import { LoginStreamService } from '../login/login-service/login-stream.service';
 
 export enum FriendshipStatus {
   Pending = 0,
@@ -72,10 +74,11 @@ export interface UserStatusChangedEvent {
 export class FriendService {
   private apiUrl = environment.apiUrl + 'social';
   private hubUrl = environment.apiUrl + 'socialHub';
-  private hubConnection!: signalR.HubConnection;
+  private hubConnection?: signalR.HubConnection;
   private handlersRegistered = false;
   private currentUserId: string | null = null;
   private connectPromise: Promise<void> | null = null;
+  private currentRoomId: string | null = null;
 
   public incomingRequests = signal<FriendRequest[]>([]);
   public visitInvitations = signal<VisitInvite[]>([]);
@@ -99,27 +102,49 @@ export class FriendService {
   );
   public isCollapsed = signal<boolean>(false);
 
-  constructor(private http: HttpClient) {
+  constructor(
+    private http: HttpClient,
+    private loginStreamService: LoginStreamService
+  ) {
+    this.loginStreamService.loggedOut$.subscribe(() => this.closeHub());
     this.refreshSocialData();
   }
 
+  // A connection belongs to the account that opened it
+  private closeHub(): void {
+    void this.hubConnection?.stop();
+    this.hubConnection = undefined;
+    this.handlersRegistered = false;
+    this.connectPromise = null;
+    this.currentUserId = null;
+    this.currentRoomId = null;
+  }
+
+  // Groups belong to a connection, so each new one has to join again
+  private async rejoinGroups(hub: signalR.HubConnection): Promise<void> {
+    const userId = this.currentUserId;
+    if (!userId) return;
+
+    await hub.invoke('JoinUserGroup', userId);
+    if (this.currentRoomId) {
+      await hub
+        .invoke('JoinRoom', this.currentRoomId, userId)
+        .catch(err => console.error('Failed to rejoin room:', err));
+    }
+  }
+
   public initHub(userId: string) {
+    if (this.currentUserId && this.currentUserId !== userId) this.closeHub();
     this.currentUserId = userId;
 
     if (!this.hubConnection) {
-      this.hubConnection = new signalR.HubConnectionBuilder()
-        .withUrl(this.hubUrl, {
-          withCredentials: true
-        })
-        .withAutomaticReconnect()
-        .build();
+      const hub = buildHub(this.hubUrl, this.loginStreamService);
+      this.hubConnection = hub;
 
-      this.hubConnection.onreconnected(() => {
-        if (this.currentUserId) {
-          this.hubConnection
-            .invoke('JoinUserGroup', this.currentUserId)
-            .catch(err => console.error('Failed to rejoin user group:', err));
-        }
+      hub.onreconnected(() => {
+        this.rejoinGroups(hub).catch(err =>
+          console.error('Failed to rejoin user group:', err)
+        );
       });
     }
 
@@ -193,6 +218,7 @@ export class FriendService {
       });
 
       this.hubConnection.on('KickedFromRoom', (roomOwnerId: string) => {
+        if (this.currentRoomId === roomOwnerId) this.currentRoomId = null;
         this.kickedEvents.next(roomOwnerId);
       });
 
@@ -224,17 +250,9 @@ export class FriendService {
 
     if (this.getHubState() === signalR.HubConnectionState.Disconnected) {
       if (!this.connectPromise) {
-        this.connectPromise = this.hubConnection
-          .start()
-          .then(() => {
-            if (this.currentUserId) {
-              return this.hubConnection.invoke(
-                'JoinUserGroup',
-                this.currentUserId
-              );
-            }
-            return Promise.resolve();
-          })
+        const hub = this.hubConnection;
+        this.connectPromise = startHub(hub, this.loginStreamService)
+          .then(() => this.rejoinGroups(hub))
           .catch(err => {
             console.error('SignalR Error: ', err);
             throw err;
@@ -270,7 +288,8 @@ export class FriendService {
   }
 
   private getHubState(): signalR.HubConnectionState {
-    return this.hubConnection.state as signalR.HubConnectionState;
+    return (this.hubConnection?.state ??
+      signalR.HubConnectionState.Disconnected) as signalR.HubConnectionState;
   }
 
   public searchUsers(
@@ -327,6 +346,7 @@ export class FriendService {
   }
 
   public async joinRoom(roomOwnerId: string, userId: string) {
+    this.currentRoomId = roomOwnerId;
     if (!(await this.ensureConnected())) return;
     if (this.hubConnection?.state === signalR.HubConnectionState.Connected) {
       this.hubConnection
@@ -336,8 +356,11 @@ export class FriendService {
   }
 
   public leaveRoom(roomOwnerId: string) {
+    if (this.currentRoomId === roomOwnerId) this.currentRoomId = null;
     if (this.hubConnection?.state === signalR.HubConnectionState.Connected) {
-      this.hubConnection.invoke('LeaveRoom', roomOwnerId);
+      this.hubConnection
+        .invoke('LeaveRoom', roomOwnerId)
+        .catch(err => console.error('LeaveRoom failed:', err));
     }
   }
 

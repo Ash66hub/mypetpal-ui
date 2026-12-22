@@ -3,6 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import * as signalR from '@microsoft/signalr';
 import { Subject, firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { buildHub, startHub } from '../authentication/hub-auth';
+import { LoginStreamService } from '../login/login-service/login-stream.service';
 
 export interface LeveledUpEvent {
   userId: string;
@@ -21,7 +23,7 @@ export interface ExperienceUpdatedEvent {
 export class GameRealtimeService {
   private gameHubUrl = environment.apiUrl + 'gameHub';
   private apiUrl = environment.apiUrl;
-  private hubConnection!: signalR.HubConnection;
+  private hubConnection?: signalR.HubConnection;
   private handlersRegistered = false;
   private currentUserId: string | null = null;
   private connectPromise: Promise<void> | null = null;
@@ -29,20 +31,33 @@ export class GameRealtimeService {
   public leveledUpEvents = new Subject<LeveledUpEvent>();
   public experienceUpdatedEvents = new Subject<ExperienceUpdatedEvent>();
 
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    private loginStreamService: LoginStreamService
+  ) {
+    this.loginStreamService.loggedOut$.subscribe(() => this.closeHub());
+  }
+
+  // A connection belongs to the account that opened it
+  private closeHub(): void {
+    void this.hubConnection?.stop();
+    this.hubConnection = undefined;
+    this.handlersRegistered = false;
+    this.connectPromise = null;
+    this.currentUserId = null;
+  }
 
   public initHub(userId: string) {
+    if (this.currentUserId && this.currentUserId !== userId) this.closeHub();
     this.currentUserId = userId;
 
     if (!this.hubConnection) {
-      this.hubConnection = new signalR.HubConnectionBuilder()
-        .withUrl(this.gameHubUrl, { withCredentials: true })
-        .withAutomaticReconnect()
-        .build();
+      const hub = buildHub(this.gameHubUrl, this.loginStreamService);
+      this.hubConnection = hub;
 
-      this.hubConnection.onreconnected(() => {
+      hub.onreconnected(() => {
         if (this.currentUserId) {
-          this.hubConnection
+          hub
             .invoke('JoinPlayerGroup', this.currentUserId)
             .catch(err =>
               console.error('Failed to rejoin game player group:', err)
@@ -104,14 +119,11 @@ export class GameRealtimeService {
 
     if (this.getHubState() === signalR.HubConnectionState.Disconnected) {
       if (!this.connectPromise) {
-        this.connectPromise = this.hubConnection
-          .start()
+        const hub = this.hubConnection;
+        this.connectPromise = startHub(hub, this.loginStreamService)
           .then(async () => {
             if (this.currentUserId) {
-              await this.hubConnection.invoke(
-                'JoinPlayerGroup',
-                this.currentUserId
-              );
+              await hub.invoke('JoinPlayerGroup', this.currentUserId);
             }
           })
           .catch(err => {
@@ -148,6 +160,7 @@ export class GameRealtimeService {
   }
 
   private getHubState(): signalR.HubConnectionState {
-    return this.hubConnection.state as signalR.HubConnectionState;
+    return (this.hubConnection?.state ??
+      signalR.HubConnectionState.Disconnected) as signalR.HubConnectionState;
   }
 }

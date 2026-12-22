@@ -11,6 +11,7 @@ export class LoginStreamService {
   public currentUserStream = new BehaviorSubject<User>({});
   private readonly authSessionKey = 'authSessionActive';
   private refreshInFlight?: Promise<string>;
+  public readonly loggedOut$ = new Subject<void>();
 
   constructor(
     private loginService: LoginService,
@@ -96,6 +97,19 @@ export class LoginStreamService {
     return false; // No expiration stored means no token — not "expired"
   }
 
+  public async getFreshToken(): Promise<string> {
+    const token = this.getToken();
+    return token && !this.isTokenExpired() ? token : this.refreshAccessToken();
+  }
+
+  /** Changing the password revokes the current tokens and returns new ones. */
+  public replaceTokens(token?: string, refreshToken?: string): void {
+    const userId = localStorage.getItem('userId');
+    if (token && refreshToken && userId) {
+      this.storeTokensInlocalStorage(token, refreshToken, userId);
+    }
+  }
+
   public hasAuthenticatedSession(): boolean {
     return localStorage.getItem(this.authSessionKey) === 'true';
   }
@@ -103,30 +117,31 @@ export class LoginStreamService {
   /**
    * The API's refresh tokens are single-use, so only one refresh may run at a
    * time: the promise covers this tab, the lock covers the other tabs.
+   * @param rejectedToken a token the API refused, to replace even if unexpired
    */
-  public refreshAccessToken(): Promise<string> {
-    this.refreshInFlight ??= this.renewWithLock().finally(
+  public refreshAccessToken(rejectedToken?: string): Promise<string> {
+    this.refreshInFlight ??= this.renewWithLock(rejectedToken).finally(
       () => (this.refreshInFlight = undefined)
     );
 
     return this.refreshInFlight;
   }
 
-  private async renewWithLock(): Promise<string> {
+  private async renewWithLock(rejectedToken?: string): Promise<string> {
     // Web Locks is unavailable over plain http, e.g. testing on a LAN address
     if (!navigator.locks) {
-      return this.renewAccessToken();
+      return this.renewAccessToken(rejectedToken);
     }
 
     return await navigator.locks.request('mypetpal-token-refresh', () =>
-      this.renewAccessToken()
+      this.renewAccessToken(rejectedToken)
     );
   }
 
-  private async renewAccessToken(): Promise<string> {
+  private async renewAccessToken(rejectedToken?: string): Promise<string> {
     // Another tab may have refreshed while this one waited for the lock
     const token = this.getToken();
-    if (token && !this.isTokenExpired()) {
+    if (token && token !== rejectedToken && !this.isTokenExpired()) {
       return token;
     }
 
@@ -207,5 +222,6 @@ export class LoginStreamService {
     localStorage.removeItem('tokenExpiration');
     localStorage.removeItem(this.authSessionKey);
     this.currentUserStream.next({});
+    this.loggedOut$.next();
   }
 }
