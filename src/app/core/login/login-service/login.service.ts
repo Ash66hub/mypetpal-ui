@@ -1,9 +1,12 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 
-import { lastValueFrom } from 'rxjs';
+import { lastValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import { User } from '../../../shared/user/user';
+
+// Longer than a cold start. Refreshing holds a lock shared by every tab.
+const REFRESH_TIMEOUT_MS = 60000;
 
 export interface AuthResponse {
   token: string;
@@ -74,10 +77,12 @@ export class LoginService {
     };
 
     return lastValueFrom(
-      this.http.post<RefreshResponse>(
-        this.apiUrl + 'Authentication/refreshToken',
-        body
-      )
+      this.http
+        .post<RefreshResponse>(
+          this.apiUrl + 'Authentication/refreshToken',
+          body
+        )
+        .pipe(timeout(REFRESH_TIMEOUT_MS))
     );
   }
 
