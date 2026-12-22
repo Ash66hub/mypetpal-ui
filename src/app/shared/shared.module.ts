@@ -22,6 +22,7 @@ import { RouterModule } from '@angular/router';
 import { UserComponent } from './user/user.component';
 import { ConfirmDialogComponent } from './dialogs/confirm-dialog.component';
 import { AboutDialogComponent } from './dialogs/about-dialog.component';
+import { ServerInfoDialogComponent } from './dialogs/server-info-dialog.component';
 import { PawSpinnerComponent } from './components/paw-spinner/paw-spinner.component';
 
 @NgModule({
@@ -29,6 +30,7 @@ import { PawSpinnerComponent } from './components/paw-spinner/paw-spinner.compon
     UserComponent,
     ConfirmDialogComponent,
     AboutDialogComponent,
+    ServerInfoDialogComponent,
     PawSpinnerComponent
   ],
   imports: [

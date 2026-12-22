@@ -9,7 +9,16 @@
 @if (!isHealthChecking) {
   @if (isServerDown) {
     <div class="server-down-banner" role="status" aria-live="polite">
-      Server is spinning up, please try again in a minute.
+      <span>Server is spinning up, please try again in a minute.</span>
+      <button
+        type="button"
+        class="server-info-button"
+        matTooltip="Why is this happening?"
+        aria-label="Why is the server spinning up?"
+        aria-haspopup="dialog"
+        (click)="openServerInfo()">
+        <mat-icon>info_outline</mat-icon>
+      </button>
     </div>
   }
 
