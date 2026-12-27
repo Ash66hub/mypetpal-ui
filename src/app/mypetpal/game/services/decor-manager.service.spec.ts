@@ -218,4 +218,29 @@ describe('DecorManagerService floors', () => {
       service.isBlockingStairs(placedStairs as any, fakeGroup([placedStairs, nearbyChair]))
     ).toBeFalse();
   });
+
+  it('allows outer edge overlap for stairs placement while still blocking center overlap', () => {
+    const edgeChair = chairOn(1, { x: 8, y: 0 });
+    const centerChair = chairOn(1, { x: 2, y: 0 });
+    const placedStairs = {
+      ...stairs({ x: 0, y: 0 }),
+      x: 0,
+      y: 0,
+      displayWidth: 50,
+      displayHeight: 50,
+      originX: 0.5,
+      originY: 0.5
+    };
+    spyOn(service, 'isBlockingStairs').and.returnValue(false);
+
+    // Stairs body is [0..10], scaled to 0.35 -> [3.25..6.75].
+    // Edge chair [8..18] overlaps [0..10] but clears [3.25..6.75].
+    expect(
+      service.checkDecorOverlap(placedStairs as any, fakeGroup([placedStairs, edgeChair]))
+    ).toBeFalse();
+    // Center chair [2..12] still overlaps [3.25..6.75].
+    expect(
+      service.checkDecorOverlap(placedStairs as any, fakeGroup([placedStairs, centerChair]))
+    ).toBeTrue();
+  });
 });

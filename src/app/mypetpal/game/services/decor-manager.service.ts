@@ -15,7 +15,7 @@ import { DebugService } from '../../../core/debug/debug.service';
 })
 export class DecorManagerService {
   private readonly DECOR_SCALE = 0.25;
-  private readonly STAIRS_SCALE = 0.17;
+  private readonly STAIRS_SCALE = 0.145;
   readonly STAIRS_DOWN_SE_KEY = 'f105_down_SE';
   readonly STAIRS_DOWN_SW_KEY = 'f105_down_SW';
   // Where the bottom step meets the floor, as a fraction of the texture, and the
@@ -45,8 +45,11 @@ export class DecorManagerService {
   // the pet trapped inside the unarmed zone.
   private readonly STAIRS_ARRIVAL_DISTANCE = 12;
   // The walkway kept clear of furniture, so the pet can always get to and from the stairs.
-  private readonly STAIRS_WALKWAY_LENGTH = 16;
-  private readonly STAIRS_WALKWAY_HALF_WIDTH = 10;
+  private readonly STAIRS_WALKWAY_LENGTH = 10;
+  private readonly STAIRS_WALKWAY_HALF_WIDTH = 7;
+  // Shrink the stairs' box during decor-overlap checks so diagonal art doesn't block
+  // nearby items, without changing the physics body used for pet movement.
+  private readonly STAIRS_PLACEMENT_BODY_SCALE = 0.35;
   private readonly DECOR_PIXEL_BLOCK_SIZE = 1;
   private readonly SW_HORIZONTAL_SKEW_DEGREES = 15;
   private readonly SE_WALL_HORIZONTAL_SKEW_DEGREES = -5;
@@ -1014,6 +1017,8 @@ export class DecorManagerService {
 
     if (this.isBlockingStairs(sprite, decorSprites)) return true;
 
+    const movingBounds = this.getPlacementBounds(sprite, movingBody);
+
     for (const item of decorSprites.getChildren()) {
       if (item === sprite || !this.canOverlap(sprite, item)) continue;
 
@@ -1035,12 +1040,13 @@ export class DecorManagerService {
       if (wallPair) continue;
 
       otherBody.updateFromGameObject();
+      const otherBounds = this.getPlacementBounds(otherSprite, otherBody);
 
       const isOverlapping =
-        movingBody.right > otherBody.x &&
-        movingBody.x < otherBody.right &&
-        movingBody.bottom > otherBody.y &&
-        movingBody.y < otherBody.bottom;
+        movingBounds.right > otherBounds.x &&
+        movingBounds.x < otherBounds.right &&
+        movingBounds.bottom > otherBounds.y &&
+        movingBounds.y < otherBounds.bottom;
 
       if (!isOverlapping) continue;
 
@@ -1058,6 +1064,27 @@ export class DecorManagerService {
     }
 
     return false;
+  }
+
+  private getPlacementBounds(
+    sprite: Phaser.Physics.Arcade.Sprite,
+    body: Phaser.Physics.Arcade.Body
+  ): { x: number; y: number; right: number; bottom: number } {
+    if (!this.isStairs(sprite)) {
+      return { x: body.x, y: body.y, right: body.right, bottom: body.bottom };
+    }
+
+    const centerX = (body.x + body.right) / 2;
+    const centerY = (body.y + body.bottom) / 2;
+    const halfWidth = ((body.right - body.x) * this.STAIRS_PLACEMENT_BODY_SCALE) / 2;
+    const halfHeight = ((body.bottom - body.y) * this.STAIRS_PLACEMENT_BODY_SCALE) / 2;
+
+    return {
+      x: centerX - halfWidth,
+      y: centerY - halfHeight,
+      right: centerX + halfWidth,
+      bottom: centerY + halfHeight
+    };
   }
 
   refreshDecorCounts(decorSprites: Phaser.GameObjects.Group | null): void {
