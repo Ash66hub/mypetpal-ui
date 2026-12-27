@@ -9,6 +9,7 @@ import { SwUpdate, VersionReadyEvent } from '@angular/service-worker';
 import { ServerInfoDialogComponent } from './shared/dialogs/server-info-dialog.component';
 import { PetStreamService } from './mypetpal/feature/pet/pet-service/pet-stream.service';
 import { SnackbarService } from './shared/snackbar/snackbar.service';
+import { PwaInstallService } from './core/pwa/pwa-install.service';
 
 // Requests sent during a cold start can still fail shortly after it's over
 const LATE_FAILURE_WINDOW_MS = 30000;
@@ -33,7 +34,8 @@ export class AppComponent implements OnInit {
     private dialog: MatDialog,
     private petStream: PetStreamService,
     private swUpdate: SwUpdate,
-    private snackbar: SnackbarService
+    private snackbar: SnackbarService,
+    private _pwaInstall: PwaInstallService
   ) {
     // Proactively check localStorage so the header doesn't flicker on load
     const token = localStorage.getItem('token');

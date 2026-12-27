@@ -102,6 +102,29 @@
         </div>
       </div>
 
+      @if (!pwaInstallService.isInstalled()) {
+        <mat-divider></mat-divider>
+
+        <div class="music-preference-panel">
+          <div class="music-preference-header">
+            <div>
+              <span class="panel-title">Install MyPetPal</span>
+              <span class="panel-caption"
+                >Add to your home screen for fullscreen play</span
+              >
+            </div>
+
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="onInstallApp()">
+              <mat-icon>install_mobile</mat-icon>
+              Install
+            </button>
+          </div>
+        </div>
+      }
+
       <mat-divider></mat-divider>
 
       <form

@@ -13,6 +13,8 @@ import { BackgroundMusicService } from '../../../core/audio/background-music.ser
 import { SnackbarService } from '../../../shared/snackbar/snackbar.service';
 import { User } from '../../../shared/user/user';
 import { ConfirmDialogComponent } from '../../../shared/dialogs/confirm-dialog.component';
+import { InstallAppDialogComponent } from '../../../shared/dialogs/install-app-dialog.component';
+import { PwaInstallService } from '../../../core/pwa/pwa-install.service';
 import { SharedModule } from '../../../shared/shared.module';
 import { passwordStrengthValidator } from '../../../shared/validators/custom-validators';
 
@@ -25,6 +27,7 @@ import { passwordStrengthValidator } from '../../../shared/validators/custom-val
 })
 export class ProfileComponent implements OnInit {
   private readonly backgroundMusicService = inject(BackgroundMusicService);
+  public readonly pwaInstallService = inject(PwaInstallService);
   public currentUser: User | null = null;
   public passwordForm!: FormGroup;
   public isLoading = false;
@@ -396,6 +399,22 @@ export class ProfileComponent implements OnInit {
     } finally {
       this.isUploadingProfilePicture = false;
       input.value = '';
+    }
+  }
+
+  public async onInstallApp(): Promise<void> {
+    const result = await this.pwaInstallService.promptInstall();
+    if (result === 'ios') {
+      this.dialog.open(InstallAppDialogComponent, {
+        width: '380px',
+        maxWidth: 'calc(100vw - 32px)',
+        panelClass: 'custom-dialog-panel',
+        ariaLabel: 'Install MyPetPal'
+      });
+    } else if (result === 'unavailable') {
+      this.snackbarService.openSnackbarWithAction(
+        'Open your browser menu and select "Install app" or "Add to Home Screen".'
+      );
     }
   }
 }
