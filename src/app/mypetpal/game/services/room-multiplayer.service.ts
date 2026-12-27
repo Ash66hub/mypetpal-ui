@@ -15,7 +15,11 @@ export class RoomMultiplayerService {
   private remotePetsByUser = new Map<string, Phaser.GameObjects.Sprite>();
   private remotePetAssetKeyByUser = new Map<string, string>();
   private remotePetNameByUser = new Map<string, string>();
+  private remoteIdleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private textureLoadPromises = new Map<string, Promise<void>>();
+  private readonly REMOTE_MOVE_DURATION_MS = 160;
+  private readonly REMOTE_IDLE_DELAY_MS = 260;
+  private readonly REMOTE_SNAP_DISTANCE = 60;
 
   constructor(
     private friendService: FriendService,
@@ -59,6 +63,7 @@ export class RoomMultiplayerService {
     this.remotePetsByUser.clear();
     this.remotePetAssetKeyByUser.clear();
     this.remotePetNameByUser.clear();
+    this.clearAllRemoteIdleTimers();
     this.textureLoadPromises.clear();
 
     this.friendService.joinRoom(activeRoomId, userId);
@@ -100,17 +105,37 @@ export class RoomMultiplayerService {
         callbacks
       );
       if (existingPet) {
+        this.clearRemoteIdleTimer(evt.userId);
+        scene.tweens.killTweensOf(existingPet);
+
+        const distance = Phaser.Math.Distance.Between(
+          existingPet.x,
+          existingPet.y,
+          evt.x,
+          evt.y
+        );
+        if (!existingPet.visible || distance > this.REMOTE_SNAP_DISTANCE) {
+          existingPet.setPosition(evt.x, evt.y);
+          this.playRemoteIdleAnimation(scene, existingPet);
+          return;
+        }
+
         this.playRemoteMovementAnimation(scene, existingPet, evt.x, evt.y);
         scene.tweens.add({
           targets: existingPet,
           x: evt.x,
           y: evt.y,
-          duration: 150,
-          ease: 'Cubic.easeOut',
-          onComplete: () => {
+          duration: this.REMOTE_MOVE_DURATION_MS,
+          ease: 'Linear'
+        });
+
+        const timer = setTimeout(() => {
+          this.remoteIdleTimers.delete(evt.userId);
+          if (existingPet.active) {
             this.playRemoteIdleAnimation(scene, existingPet);
           }
-        });
+        }, this.REMOTE_IDLE_DELAY_MS);
+        this.remoteIdleTimers.set(evt.userId, timer);
       }
     });
 
@@ -156,6 +181,7 @@ export class RoomMultiplayerService {
         this.remotePetsByUser.delete(leftUserId);
         this.remotePetAssetKeyByUser.delete(leftUserId);
         this.remotePetNameByUser.delete(leftUserId);
+        this.clearRemoteIdleTimer(leftUserId);
         callbacks.onRemotePetLeft(leftUserId, username);
       }
     );
@@ -181,6 +207,19 @@ export class RoomMultiplayerService {
       statusSub
     );
     return subs;
+  }
+
+  private clearRemoteIdleTimer(userId: string): void {
+    const existing = this.remoteIdleTimers.get(userId);
+    if (existing) {
+      clearTimeout(existing);
+      this.remoteIdleTimers.delete(userId);
+    }
+  }
+
+  private clearAllRemoteIdleTimers(): void {
+    this.remoteIdleTimers.forEach(timer => clearTimeout(timer));
+    this.remoteIdleTimers.clear();
   }
 
   private getOrCreateRemotePet(
@@ -605,6 +644,7 @@ export class RoomMultiplayerService {
     this.remotePetsByUser.clear();
     this.remotePetAssetKeyByUser.clear();
     this.remotePetNameByUser.clear();
+    this.clearAllRemoteIdleTimers();
     this.textureLoadPromises.clear();
   }
 
