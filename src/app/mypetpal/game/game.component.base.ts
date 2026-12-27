@@ -2361,6 +2361,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     this.decorSprites.getChildren().forEach(child => {
       const sprite = child as Phaser.Physics.Arcade.Sprite;
+      if (!sprite.input) return;
       this.scene!.input.setDraggable(sprite, sprite === active);
     });
   }

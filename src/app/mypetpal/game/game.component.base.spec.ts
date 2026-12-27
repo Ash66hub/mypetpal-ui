@@ -302,4 +302,17 @@ describe('GameComponentCore Floor 2', () => {
     expect(game.remotePetFloors.get('9')).toBe(2);
     expect(roomMultiplayer.spawnRemotePetSnapshot).not.toHaveBeenCalled();
   });
+
+  it('skips setDraggable for non-interactive decor sprites when deselecting', () => {
+    const setDraggable = jasmine.createSpy('setDraggable');
+    game.scene.input.setDraggable = setDraggable;
+    const interactiveSprite = { input: { draggable: true } };
+    const visitorSprite = { input: null };
+    game.decorSprites = { getChildren: () => [interactiveSprite, visitorSprite] };
+
+    game.deselectDecor();
+
+    expect(setDraggable).toHaveBeenCalledTimes(1);
+    expect(setDraggable).toHaveBeenCalledWith(interactiveSprite, false);
+  });
 });
