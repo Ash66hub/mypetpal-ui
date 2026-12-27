@@ -38,6 +38,8 @@ import { GameSidePanelsComponent } from './components/game-side-panels/game-side
 import { GameTutorialService } from './services/game-tutorial.service';
 import { JoystickEvent } from './components/mobile-joystick/mobile-joystick.component';
 import { Floor2RoomDialogComponent } from '../feature/pet/room-picker/floor2-room-dialog.component';
+import { InstallAppDialogComponent } from '../../shared/dialogs/install-app-dialog.component';
+import { PwaInstallService } from '../../core/pwa/pwa-install.service';
 
 const DECOR_RETRY_INTERVAL_MS = 5000;
 const FLOOR_FADE_MS = 180;
@@ -102,6 +104,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private isGroundFloorForced = false;
   private remotePetFloors: Map<string, number> = new Map();
   private readonly dialog = inject(MatDialog);
+  private readonly pwaInstallService = inject(PwaInstallService);
 
   public roomOwnerId: string | null = null;
   public roomOwnerUsername: string | null = null;
@@ -766,7 +769,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   public nextTutorialStep(): void {
     if (this.isTutorialLastStep) {
-      this.completeTutorial();
+      this.completeTutorial(true);
       return;
     }
 
@@ -775,7 +778,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public skipTutorial(): void {
-    this.completeTutorial();
+    this.completeTutorial(false);
   }
 
   public getTutorialMessage(): string {
@@ -1969,15 +1972,23 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.sidePanels?.closeAllPanels();
   }
 
-  private completeTutorial(): void {
+  private completeTutorial(finishedAllSteps: boolean): void {
     const currentUserId =
       localStorage.getItem('id') || localStorage.getItem('userId');
+    const pendingTutorialFor = localStorage.getItem(
+      'firstTimeTutorialPendingFor'
+    );
+    const completedKey = currentUserId
+      ? `firstTimeTutorialCompleted:${currentUserId}`
+      : null;
+    const wasFirstTime =
+      !!currentUserId &&
+      pendingTutorialFor === currentUserId &&
+      !!completedKey &&
+      localStorage.getItem(completedKey) !== 'true';
 
-    if (currentUserId) {
-      localStorage.setItem(
-        `firstTimeTutorialCompleted:${currentUserId}`,
-        'true'
-      );
+    if (completedKey) {
+      localStorage.setItem(completedKey, 'true');
     }
 
     localStorage.removeItem('firstTimeTutorialPendingFor');
@@ -1986,6 +1997,19 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     this.showTutorial = false;
     this.tutorialSpotStyles = this.gameTutorialService.getHiddenSpotStyles();
+
+    if (
+      wasFirstTime &&
+      finishedAllSteps &&
+      this.pwaInstallService.shouldShowInstallOption()
+    ) {
+      this.dialog.open(InstallAppDialogComponent, {
+        width: '380px',
+        maxWidth: 'calc(100vw - 32px)',
+        panelClass: 'custom-dialog-panel',
+        ariaLabel: 'Install MyPetPal'
+      });
+    }
   }
 
   private applyTutorialStepFocus(): void {
