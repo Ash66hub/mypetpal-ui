@@ -1,5 +1,11 @@
 import { Component, effect, OnInit } from '@angular/core';
-import { Router, NavigationEnd } from '@angular/router';
+import {
+  NavigationCancel,
+  NavigationEnd,
+  NavigationError,
+  NavigationStart,
+  Router
+} from '@angular/router';
 import { LoginStreamService } from './core/login/login-service/login-stream.service';
 import { filter, finalize, first, takeUntil } from 'rxjs/operators';
 import { timer } from 'rxjs';
@@ -26,6 +32,7 @@ export class AppComponent implements OnInit {
   isLoginPage = true;
   isServerDown = false;
   isHealthChecking = true;
+  isNavigating = false;
   private serverInfoDialog?: MatDialogRef<ServerInfoDialogComponent>;
   private hasShownInstallDialog = false;
 
@@ -121,11 +128,20 @@ export class AppComponent implements OnInit {
         }
       });
 
-    // Check if we are on the login page
-    this.router.events.pipe(
-      filter(event => event instanceof NavigationEnd)
-    ).subscribe((event: any) => {
-      this.isLoginPage = event.urlAfterRedirects === '/login' || event.url === '/login';
+    // Track route transitions so the spinner shows immediately while guards run.
+    this.router.events.subscribe(event => {
+      if (event instanceof NavigationStart) {
+        this.isNavigating = true;
+      } else if (event instanceof NavigationEnd) {
+        this.isNavigating = false;
+        this.isLoginPage =
+          event.urlAfterRedirects === '/login' || event.url === '/login';
+      } else if (
+        event instanceof NavigationCancel ||
+        event instanceof NavigationError
+      ) {
+        this.isNavigating = false;
+      }
     });
 
     // Subscribing to logged in user stream

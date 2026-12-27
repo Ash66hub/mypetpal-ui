@@ -1291,6 +1291,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public stopMove(): void {}
 
   public returnHome(): void {
+    this.isGameLoading = true;
     this.stopSnapshotRoaming();
     sessionStorage.removeItem(this.gameRouteContextStorageKey);
     this.router.navigate(['/game']);
