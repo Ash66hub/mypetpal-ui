@@ -1,5 +1,6 @@
-import { Component, OnInit, Input, DoCheck, OnDestroy, HostListener, Output, EventEmitter } from '@angular/core';
+import { Component, OnInit, Input, DoCheck, OnDestroy, HostListener, Output, EventEmitter, Optional } from '@angular/core';
 import { DecorService, DecorItem, FLOOR2_STAIRS_ID } from '../../../core/decor/decor.service';
+import { DebugService } from '../../../core/debug/debug.service';
 import { LeaderboardPanelComponent } from '../leaderboard-panel/leaderboard-panel.component';
 import { SharedModule } from '../../../shared/shared.module';
 
@@ -23,6 +24,7 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   public touchGhostIsValid = true;
   private transparentDragImage: HTMLImageElement | null = null;
   private lastKnownUserLevel: number = -1;
+  private lastKnownDebugMode: boolean = false;
   private touchDraggingItem: DecorItem | null = null;
   private pendingTouchItem: DecorItem | null = null;
   private activeTouchIdentifier: number | null = null;
@@ -39,7 +41,10 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
 
   @Input() isVisiting: boolean = false;
 
-  constructor(public decorService: DecorService) {
+  constructor(
+    public decorService: DecorService,
+    @Optional() private debugService?: DebugService
+  ) {
     if (typeof document !== 'undefined') {
       this.transparentDragImage = new Image();
       this.transparentDragImage.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -49,12 +54,18 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   ngOnInit(): void {
     this.updateFilteredItems();
     this.lastKnownUserLevel = this.decorService.userLevel();
+    this.lastKnownDebugMode = this.debugService?.debugMode ?? false;
   }
 
   ngDoCheck(): void {
     const currentLevel = this.decorService.userLevel();
-    if (currentLevel !== this.lastKnownUserLevel) {
+    const currentDebugMode = this.debugService?.debugMode ?? false;
+    if (
+      currentLevel !== this.lastKnownUserLevel ||
+      currentDebugMode !== this.lastKnownDebugMode
+    ) {
       this.lastKnownUserLevel = currentLevel;
+      this.lastKnownDebugMode = currentDebugMode;
       this.updateFilteredItems();
     }
   }
