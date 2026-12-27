@@ -33,9 +33,9 @@ export class DecorManagerService {
   private readonly STAIRS_WELL_HALF_WIDTH = 10;
   // World units around that point. The zone reaches out from the step because
   // the pet is blocked by the stairs before its feet reach them.
-  private readonly STAIRS_ENTRY_HALF_WIDTH = 13;
-  private readonly STAIRS_ENTRY_REACH = 3;
-  private readonly STAIRS_ENTRY_DEPTH = 6;
+  private readonly STAIRS_ENTRY_HALF_WIDTH = 14;
+  private readonly STAIRS_ENTRY_REACH = 5;
+  private readonly STAIRS_ENTRY_DEPTH = 8;
   // Cosine of the widest angle from the climb direction that counts as walking in.
   // Kept permissive (~81° half-cone) so any natural arrow-key/joystick direction
   // heading into the open side triggers smoothly, while walking away does not.
@@ -43,7 +43,7 @@ export class DecorManagerService {
   // How far out from the stairs the pet arrives after changing floor.
   // Must exceed STAIRS_ENTRY_REACH + STAIRS_REARM_MARGIN so arriving doesn't leave
   // the pet trapped inside the unarmed zone.
-  private readonly STAIRS_ARRIVAL_DISTANCE = 12;
+  private readonly STAIRS_ARRIVAL_DISTANCE = 14;
   // The walkway kept clear of furniture, so the pet can always get to and from the stairs.
   private readonly STAIRS_WALKWAY_LENGTH = 10;
   private readonly STAIRS_WALKWAY_HALF_WIDTH = 7;
