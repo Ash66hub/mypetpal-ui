@@ -254,11 +254,6 @@ export class FriendService {
     if (!this.hubConnection) return false;
 
     if (this.getHubState() === signalR.HubConnectionState.Connected) {
-      if (this.currentUserId) {
-        this.hubConnection
-          .invoke('JoinUserGroup', this.currentUserId)
-          .catch(err => console.error('Failed to join user group:', err));
-      }
       return true;
     }
 
@@ -385,10 +380,12 @@ export class FriendService {
     userId: string,
     floor: number
   ) {
-    if (!(await this.ensureConnected())) return;
+    if (this.getHubState() !== signalR.HubConnectionState.Connected) {
+      if (!(await this.ensureConnected())) return;
+    }
     if (this.hubConnection?.state === signalR.HubConnectionState.Connected) {
       this.hubConnection
-        .invoke('SyncPetPosition', roomOwnerId, x, y, userId, floor)
+        .send('SyncPetPosition', roomOwnerId, x, y, userId, floor)
         .catch(err => console.error('SyncPetPosition failed:', err));
     }
   }
