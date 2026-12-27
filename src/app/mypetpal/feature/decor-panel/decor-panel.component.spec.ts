@@ -45,3 +45,60 @@ describe('DecorPanelComponent floor restriction', () => {
     expect(event.preventDefault).toHaveBeenCalled();
   });
 });
+
+describe('DecorPanelComponent touch hold and scroll', () => {
+  const chair: DecorItem = {
+    id: 'f11',
+    name: 'Chair',
+    category: 'furniture',
+    imagePath: 'assets/decor/furniture/chair_SE.png',
+    levelRequired: 1
+  };
+
+  let component: DecorPanelComponent;
+
+  const touchEvent = (clientX: number, clientY: number, identifier = 1) => {
+    const touch = { identifier, clientX, clientY };
+    const list: any = {
+      0: touch,
+      length: 1,
+      item: (i: number) => (i === 0 ? touch : null)
+    };
+    return {
+      touches: list,
+      changedTouches: list,
+      preventDefault: jasmine.createSpy('preventDefault')
+    } as any;
+  };
+
+  beforeEach(() => {
+    jasmine.clock().install();
+    component = new DecorPanelComponent({
+      currentFloor: signal(1),
+      isItemLocked: () => false
+    } as any);
+  });
+
+  afterEach(() => {
+    component.ngOnDestroy();
+    jasmine.clock().uninstall();
+  });
+
+  it('requires a longer press-and-hold before starting touch drag', () => {
+    component.onTouchDragStart(touchEvent(100, 200), chair);
+
+    jasmine.clock().tick(300);
+    expect(component.touchDraggingItemId).toBeNull();
+
+    jasmine.clock().tick(150);
+    expect(component.touchDraggingItemId).toBe(chair.id);
+  });
+
+  it('cancels the pending drag when the user swipes to scroll', () => {
+    component.onTouchDragStart(touchEvent(100, 200), chair);
+    component.onTouchDragMove(touchEvent(100, 175));
+
+    jasmine.clock().tick(600);
+    expect(component.touchDraggingItemId).toBeNull();
+  });
+});
