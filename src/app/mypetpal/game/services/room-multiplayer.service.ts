@@ -35,7 +35,13 @@ export class RoomMultiplayerService {
         userId: string,
         sprite: Phaser.GameObjects.Sprite
       ) => void;
-      onRemotePetMoved: (userId: string, x: number, y: number) => void;
+      onRemotePetMoved: (
+        userId: string,
+        x: number,
+        y: number,
+        floor: number
+      ) => void;
+      getLocalFloor: () => number;
       onRemoteChatReceived: (
         userId: string,
         message: string,
@@ -46,6 +52,7 @@ export class RoomMultiplayerService {
       onRemoteStatusChanged: (userId: string, isOnline: boolean) => void;
       onVisitorJoined: (username: string) => void;
       onDecorUpdated: (instances: DecorInstance[]) => void;
+      onFloor2RoomUpdated?: (roomKey: string | null) => void;
     }
   ): Subscription[] {
     const subs: Subscription[] = [];
@@ -57,7 +64,13 @@ export class RoomMultiplayerService {
     this.friendService.joinRoom(activeRoomId, userId);
 
     if (dog) {
-      this.friendService.syncPetPosition(activeRoomId, dog.x, dog.y, userId);
+      this.friendService.syncPetPosition(
+        activeRoomId,
+        dog.x,
+        dog.y,
+        userId,
+        callbacks.getLocalFloor()
+      );
     }
 
     const joinSub = this.friendService.userJoinedRoomEvents.subscribe(
@@ -67,7 +80,8 @@ export class RoomMultiplayerService {
             activeRoomId,
             dog.x,
             dog.y,
-            userId
+            userId,
+            callbacks.getLocalFloor()
           );
         }
       }
@@ -76,7 +90,7 @@ export class RoomMultiplayerService {
     const moveSub = this.friendService.roomMoveEvents.subscribe(evt => {
       if (evt.userId === userId) return;
 
-      callbacks.onRemotePetMoved(evt.userId, evt.x, evt.y);
+      callbacks.onRemotePetMoved(evt.userId, evt.x, evt.y, evt.floor);
 
       const existingPet = this.getOrCreateRemotePet(
         scene,
@@ -120,6 +134,13 @@ export class RoomMultiplayerService {
       callbacks.onDecorUpdated(evt.instances);
     });
 
+    const floor2RoomSub = this.friendService.floor2RoomUpdatedEvents.subscribe(
+      evt => {
+        if (evt.roomOwnerId !== activeRoomId) return;
+        callbacks.onFloor2RoomUpdated?.(evt.roomKey);
+      }
+    );
+
     const inviteAcceptedSub = this.friendService.visitAcceptedEvents.subscribe(
       (username: string) => {
         callbacks.onVisitorJoined(username);
@@ -154,6 +175,7 @@ export class RoomMultiplayerService {
       chatSub,
       kickedSub,
       decorSyncSub,
+      floor2RoomSub,
       inviteAcceptedSub,
       leftSub,
       statusSub
@@ -520,9 +542,10 @@ export class RoomMultiplayerService {
     activeRoomId: string,
     x: number,
     y: number,
-    userId: string
+    userId: string,
+    floor: number
   ): void {
-    this.friendService.syncPetPosition(activeRoomId, x, y, userId);
+    this.friendService.syncPetPosition(activeRoomId, x, y, userId, floor);
   }
 
   sendChatMessage(

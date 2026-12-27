@@ -8,6 +8,7 @@ export type RoomKey = 'room1' | 'room2' | 'room3';
 export interface PetSelection {
   petAssetKey: PetType;
   roomKey: RoomKey;
+  floor2RoomKey?: RoomKey | null;
 }
 
 export enum PetStatus {

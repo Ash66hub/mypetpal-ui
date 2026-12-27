@@ -7,6 +7,7 @@ export interface UserSettings {
   userId: number;
   lastPetX: number;
   lastPetY: number;
+  lastFloor: number;
   lastCameraX: number;
   lastCameraY: number;
   zoomLevel: number;

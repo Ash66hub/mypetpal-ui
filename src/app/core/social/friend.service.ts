@@ -50,6 +50,12 @@ export interface RoomMoveEvent {
   userId: string;
   x: number;
   y: number;
+  floor: number;
+}
+
+export interface Floor2RoomUpdatedEvent {
+  roomOwnerId: string;
+  roomKey: string | null;
 }
 
 export interface RoomMessageEvent {
@@ -94,6 +100,7 @@ export class FriendService {
   public visitAcceptedEvents = new Subject<string>();
   public kickedEvents = new Subject<string>();
   public roomDecorEvents = new Subject<RoomDecorSyncEvent>();
+  public floor2RoomUpdatedEvents = new Subject<Floor2RoomUpdatedEvent>();
   public userStatusChangedEvents = new Subject<UserStatusChangedEvent>();
 
   // UI State for Social Panel & Profile
@@ -197,8 +204,8 @@ export class FriendService {
 
       this.hubConnection.on(
         'PetPositionSynced',
-        (userId: string, x: number, y: number) => {
-          this.roomMoveEvents.next({ userId, x, y });
+        (userId: string, x: number, y: number, floor: number) => {
+          this.roomMoveEvents.next({ userId, x, y, floor });
         }
       );
 
@@ -226,6 +233,13 @@ export class FriendService {
         'RoomDecorSynced',
         (userId: string, instances: DecorInstance[]) => {
           this.roomDecorEvents.next({ userId, instances });
+        }
+      );
+
+      this.hubConnection.on(
+        'Floor2RoomUpdated',
+        (roomOwnerId: string, roomKey: string | null) => {
+          this.floor2RoomUpdatedEvents.next({ roomOwnerId, roomKey });
         }
       );
 
@@ -368,12 +382,13 @@ export class FriendService {
     roomOwnerId: string,
     x: number,
     y: number,
-    userId: string
+    userId: string,
+    floor: number
   ) {
     if (!(await this.ensureConnected())) return;
     if (this.hubConnection?.state === signalR.HubConnectionState.Connected) {
       this.hubConnection
-        .invoke('SyncPetPosition', roomOwnerId, x, y, userId)
+        .invoke('SyncPetPosition', roomOwnerId, x, y, userId, floor)
         .catch(err => console.error('SyncPetPosition failed:', err));
     }
   }

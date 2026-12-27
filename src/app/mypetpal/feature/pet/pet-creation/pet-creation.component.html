@@ -48,19 +48,9 @@
                 be changed later.
               </p>
             </div>
-            <div class="preview-grid room-grid">
-              @for (room of roomOptions; track room.key) {
-                <button
-                  type="button"
-                  class="preview-card room-card"
-                  [class.selected]="selectedRoomOption === room.key"
-                  (click)="selectRoom(room.key)">
-                  <img [src]="room.previewPath" [alt]="room.label" />
-                  <span class="preview-title">{{ room.label }}</span>
-                  <span class="preview-copy">{{ room.description }}</span>
-                </button>
-              }
-            </div>
+            <app-room-picker
+              [selected]="selectedRoomOption"
+              (selectedChange)="selectRoom($event)"></app-room-picker>
           </section>
 
           <!-- Button Group -->

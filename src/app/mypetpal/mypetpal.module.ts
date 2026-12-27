@@ -19,6 +19,8 @@ import { GameSidePanelsComponent } from './game/components/game-side-panels/game
 import { AvoidTheJunkComponent } from './game/minigames/avoid-the-junk/avoid-the-junk.component';
 
 
+import { RoomPickerComponent } from './feature/pet/room-picker/room-picker.component';
+
 @NgModule({
   declarations: [
     LoginComponent,
@@ -38,7 +40,8 @@ import { AvoidTheJunkComponent } from './game/minigames/avoid-the-junk/avoid-the
     GameTutorialOverlayComponent,
     GameChatControlsComponent,
     GameSidePanelsComponent,
-    AvoidTheJunkComponent
+    AvoidTheJunkComponent,
+    RoomPickerComponent
 
   ],
   exports: [TopBarComponent],

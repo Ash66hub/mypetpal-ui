@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { DecorManagerService } from './decor-manager.service';
 import * as Phaser from 'phaser';
-import { DecorItem } from '../../../core/decor/decor.service';
+import { DecorItem, isWalkableItem } from '../../../core/decor/decor.service';
 
 @Injectable({
   providedIn: 'root'
@@ -149,12 +149,33 @@ export class PetMovementService {
     if (!remotePets || remotePets.size === 0) return false;
 
     for (const remotePet of Array.from(remotePets.values())) {
+      // Pets on another floor are hidden.
+      if (!remotePet.visible) continue;
+
       const dist = Phaser.Math.Distance.Between(x, y, remotePet.x, remotePet.y);
       if (dist < this.PET_COLLISION_RADIUS) {
         return true;
       }
     }
     return false;
+  }
+
+  // The pet can arrive on top of decor after changing floor, so it can move through
+  // whatever it's already stuck in, but not into anything else.
+  isMoveBlockedByDecor(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    dog: Phaser.Physics.Arcade.Sprite,
+    decorSprites: Phaser.GameObjects.Group | null,
+    scene: Phaser.Scene
+  ): boolean {
+    const atTarget = this.findCollidingDecor(toX, toY, dog, decorSprites, scene);
+    if (atTarget.length === 0) return false;
+
+    const stuckIn = this.findCollidingDecor(fromX, fromY, dog, decorSprites, scene);
+    return atTarget.some(decor => !stuckIn.includes(decor));
   }
 
   isCollidingWithDecor(
@@ -164,7 +185,18 @@ export class PetMovementService {
     decorSprites: Phaser.GameObjects.Group | null,
     scene: Phaser.Scene
   ): boolean {
-    if (!decorSprites || !dog) return false;
+    return this.findCollidingDecor(x, y, dog, decorSprites, scene).length > 0;
+  }
+
+  findCollidingDecor(
+    x: number,
+    y: number,
+    dog: Phaser.Physics.Arcade.Sprite,
+    decorSprites: Phaser.GameObjects.Group | null,
+    scene: Phaser.Scene
+  ): Phaser.GameObjects.Sprite[] {
+    const colliding: Phaser.GameObjects.Sprite[] = [];
+    if (!decorSprites || !dog) return colliding;
 
     const centerX = x;
     const centerY = y;
@@ -176,11 +208,25 @@ export class PetMovementService {
 
     for (const child of decorSprites.getChildren()) {
       const decor = child as Phaser.GameObjects.Sprite;
-      // Skip collision for 'Open Doorway' (id: 'w11') or Rugs
-      const decorId = decor.getData ? decor.getData('decorId') : '';
+      if (!this.decorManagerService.isOnCurrentFloor(decor)) {
+        continue;
+      }
+      // The stairwell on Floor 2 is a hole in the floor; on Floor 1 let the pet
+      // walk onto the open front step instead of colliding short of the trigger.
+      if (this.decorManagerService.isStairs(decor)) {
+        const footY = y + dog.displayHeight * this.PET_FOOT_OFFSET_FACTOR;
+        if (this.decorManagerService.isGoingDownStairs()) {
+          if (this.decorManagerService.isInStairwell(decor, x, footY)) {
+            colliding.push(decor);
+          }
+          continue;
+        }
+        if (this.decorManagerService.isInStairsEntry(decor, x, footY, 8)) {
+          continue;
+        }
+      }
       const item = (decor.getData ? decor.getData('item') : null) as DecorItem | null;
-      const isRug = item?.name.toLowerCase().includes('rug') || item?.imagePath.toLowerCase().includes('rug') || item?.id.toLowerCase().startsWith('rug');
-      if (decorId === 'w11' || isRug) {
+      if (isWalkableItem(item)) {
         continue;
       }
       // If pet is visually behind this decor, do not treat it as blocking.
@@ -222,11 +268,11 @@ export class PetMovementService {
       }
 
       if (hit) {
-        return true;
+        colliding.push(decor);
       }
     }
 
-    return false;
+    return colliding;
   }
 
   zoomIn(currentZoom: number): number {

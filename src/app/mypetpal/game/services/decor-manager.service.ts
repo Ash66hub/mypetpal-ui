@@ -3,7 +3,10 @@ import * as Phaser from 'phaser';
 import {
   DecorItem,
   DecorService,
-  DecorInstance
+  DecorInstance,
+  FLOOR2_STAIRS_ID,
+  isRugItem,
+  isWalkableItem
 } from '../../../core/decor/decor.service';
 import { DebugService } from '../../../core/debug/debug.service';
 
@@ -12,6 +15,40 @@ import { DebugService } from '../../../core/debug/debug.service';
 })
 export class DecorManagerService {
   private readonly DECOR_SCALE = 0.25;
+  private readonly STAIRS_SCALE = 0.17;
+  readonly STAIRS_DOWN_SE_KEY = 'f105_down_SE';
+  readonly STAIRS_DOWN_SW_KEY = 'f105_down_SW';
+  // Where the bottom step meets the floor, as a fraction of the texture, and the
+  // direction of the climb across the floor. SW is a mirror image of SE.
+  private readonly STAIRS_ENTRY: Record<
+    string,
+    { u: number; v: number; climbX: number; climbY: number }
+  > = {
+    SE: { u: 0.166, v: 0.905, climbX: 0.847, climbY: -0.532 },
+    SW: { u: 0.834, v: 0.905, climbX: -0.847, climbY: -0.532 }
+  };
+  // Distance across the floor from the bottom step to the top, as a fraction of the
+  // texture's width. The stairwell on Floor 2 is entered from that end.
+  private readonly STAIRS_RUN = 0.78;
+  private readonly STAIRS_WELL_HALF_WIDTH = 10;
+  // World units around that point. The zone reaches out from the step because
+  // the pet is blocked by the stairs before its feet reach them.
+  private readonly STAIRS_ENTRY_HALF_WIDTH = 13;
+  private readonly STAIRS_ENTRY_REACH = 3;
+  private readonly STAIRS_ENTRY_DEPTH = 6;
+  // Cosine of the widest angle from the climb direction that counts as walking in.
+  // Kept permissive (~81° half-cone) so any natural arrow-key/joystick direction
+  // heading into the open side triggers smoothly, while walking away does not.
+  private readonly STAIRS_MIN_HEADING = 0.15;
+  // How far out from the stairs the pet arrives after changing floor.
+  // Must exceed STAIRS_ENTRY_REACH + STAIRS_REARM_MARGIN so arriving doesn't leave
+  // the pet trapped inside the unarmed zone.
+  private readonly STAIRS_ARRIVAL_DISTANCE = 12;
+  // The walkway kept clear of furniture, so the pet can always get to and from the stairs.
+  private readonly STAIRS_WALKWAY_LENGTH = 26;
+  private readonly STAIRS_WALKWAY_HALF_WIDTH = 14;
+  // The pet collides at its centre, but stands on its feet this far below it.
+  private readonly PET_FOOT_OFFSET = 10;
   private readonly DECOR_PIXEL_BLOCK_SIZE = 1;
   private readonly SW_HORIZONTAL_SKEW_DEGREES = 15;
   private readonly SE_WALL_HORIZONTAL_SKEW_DEGREES = -5;
@@ -39,6 +76,10 @@ export class DecorManagerService {
   >();
 
   private debugGraphics: Phaser.GameObjects.Graphics | null = null;
+  private readonly stairsByGroup = new WeakMap<
+    Phaser.GameObjects.Group,
+    Phaser.Physics.Arcade.Sprite
+  >();
 
   constructor(
     private decorService: DecorService,
@@ -53,7 +94,7 @@ export class DecorManagerService {
 
     const children = decorSprites.getChildren();
     const sameTypeCount = children.filter(
-      (c: any) => this.getDecorId(c) === item.id
+      (c: any) => this.isOnCurrentFloor(c) && this.getDecorId(c) === item.id
     ).length;
 
     return sameTypeCount < this.getLimitForItem(item);
@@ -61,6 +102,268 @@ export class DecorManagerService {
 
   getLimitForItem(item: DecorItem): number {
     return this.decorService.getLimitForItem(item);
+  }
+
+  isGoingDownStairs(): boolean {
+    return this.decorService.currentFloor() === 2;
+  }
+
+  private getScaleForItem(item: DecorItem): number {
+    return item.id === FLOOR2_STAIRS_ID ? this.STAIRS_SCALE : this.DECOR_SCALE;
+  }
+
+  // `along` and `across` are relative to the way onto the stairs on that floor, heading in.
+  private getStairsApproach(
+    stairs: Phaser.GameObjects.Sprite,
+    footX: number,
+    footY: number,
+    floor: number = this.decorService.currentFloor()
+  ): { along: number; across: number; climbX: number; climbY: number } {
+    const entry =
+      this.STAIRS_ENTRY[stairs.getData('rotation') as string] ??
+      this.STAIRS_ENTRY['SE'];
+
+    const cos = Math.cos(stairs.rotation);
+    const sin = Math.sin(stairs.rotation);
+    const rotate = (x: number, y: number) => ({
+      x: x * cos - y * sin,
+      y: x * sin + y * cos
+    });
+
+    const point = rotate(
+      (entry.u - 0.5) * stairs.displayWidth,
+      (entry.v - 0.5) * stairs.displayHeight
+    );
+    const climb = rotate(entry.climbX, entry.climbY);
+    const run = this.getStairsRun(stairs);
+    // Floor 2 goes in from the top of the stairs, back towards the bottom.
+    const heading = floor === 1 ? 1 : -1;
+    const startX = stairs.x + point.x + (floor === 1 ? 0 : climb.x * run);
+    const startY = stairs.y + point.y + (floor === 1 ? 0 : climb.y * run);
+    const inX = climb.x * heading;
+    const inY = climb.y * heading;
+    const offsetX = footX - startX;
+    const offsetY = footY - startY;
+
+    return {
+      along: offsetX * inX + offsetY * inY,
+      across: offsetY * inX - offsetX * inY,
+      climbX: inX,
+      climbY: inY
+    };
+  }
+
+  private getStairsRun(stairs: Phaser.GameObjects.Sprite): number {
+    return this.STAIRS_RUN * stairs.displayWidth;
+  }
+
+  // Where the pet's feet land on a floor, just outside that floor's way onto the stairs.
+  getStairsArrival(
+    stairs: Phaser.GameObjects.Sprite,
+    floor: number
+  ): { x: number; y: number } {
+    const origin = this.getStairsApproach(stairs, 0, 0, floor);
+    const startX = -(origin.along * origin.climbX - origin.across * origin.climbY);
+    const startY = -(origin.along * origin.climbY + origin.across * origin.climbX);
+
+    return {
+      x: startX - origin.climbX * this.STAIRS_ARRIVAL_DISTANCE,
+      y: startY - origin.climbY * this.STAIRS_ARRIVAL_DISTANCE
+    };
+  }
+
+  // The opening on Floor 2, which the pet can't walk across.
+  isInStairwell(
+    stairs: Phaser.GameObjects.Sprite,
+    footX: number,
+    footY: number
+  ): boolean {
+    const { along, across } = this.getStairsApproach(stairs, footX, footY, 2);
+    return (
+      Math.abs(across) <= this.STAIRS_WELL_HALF_WIDTH &&
+      along >= 0 &&
+      along <= this.getStairsRun(stairs)
+    );
+  }
+
+  private isInStairsKeepClearArea(
+    stairs: Phaser.GameObjects.Sprite,
+    x: number,
+    y: number,
+    floor: number
+  ): boolean {
+    const { along, across } = this.getStairsApproach(stairs, x, y, floor);
+    const isInWalkway =
+      Math.abs(across) <= this.STAIRS_WALKWAY_HALF_WIDTH &&
+      along >= -this.STAIRS_WALKWAY_LENGTH &&
+      along <= this.STAIRS_ENTRY_DEPTH;
+
+    return isInWalkway || (floor === 2 && this.isInStairwell(stairs, x, y));
+  }
+
+  // Collision bodies cover half of the art in each direction, so this doubles them.
+  private blocksStairsArea(
+    decor: Phaser.Physics.Arcade.Sprite,
+    stairs: Phaser.GameObjects.Sprite,
+    floor: number
+  ): boolean {
+    const body = decor.body as Phaser.Physics.Arcade.Body | null;
+    if (!body || isWalkableItem(decor.getData('item'))) return false;
+
+    body.updateFromGameObject();
+    const centerX = (body.x + body.right) / 2;
+    const centerY = (body.y + body.bottom) / 2;
+    const width = body.right - body.x;
+    const height = body.bottom - body.y;
+    const samples = 4;
+
+    for (let i = -samples; i <= samples; i++) {
+      for (let j = -samples; j <= samples; j++) {
+        const x = centerX + (width * i) / samples;
+        const y = centerY + (height * j) / samples;
+        if (
+          this.isInStairsKeepClearArea(stairs, x, y, floor) ||
+          this.isInStairsKeepClearArea(stairs, x, y + this.PET_FOOT_OFFSET, floor)
+        ) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  // Whether this decor would be in the way of the stairs, on the floor it belongs to.
+  isBlockingStairs(
+    sprite: Phaser.Physics.Arcade.Sprite,
+    decorSprites: Phaser.GameObjects.Group
+  ): boolean {
+    const children = decorSprites.getChildren() as Phaser.Physics.Arcade.Sprite[];
+
+    if (this.isStairs(sprite)) {
+      return children.some(
+        other =>
+          other !== sprite &&
+          !this.isStairs(other) &&
+          this.blocksStairsArea(other, sprite, other.getData('floor') ?? 1)
+      );
+    }
+
+    const stairs = this.findStairs(decorSprites);
+    return (
+      !!stairs &&
+      this.blocksStairsArea(sprite, stairs, this.decorService.currentFloor())
+    );
+  }
+
+  isInStairsEntry(
+    stairs: Phaser.GameObjects.Sprite,
+    footX: number,
+    footY: number,
+    margin: number = 0
+  ): boolean {
+    const { along, across } = this.getStairsApproach(stairs, footX, footY);
+    return (
+      Math.abs(across) <= this.STAIRS_ENTRY_HALF_WIDTH + margin &&
+      along >= -this.STAIRS_ENTRY_REACH - margin &&
+      along <= this.STAIRS_ENTRY_DEPTH + margin
+    );
+  }
+
+  // True only when a move ends at the foot of the stairs and heads up them.
+  isClimbingStairs(
+    stairs: Phaser.GameObjects.Sprite,
+    footX: number,
+    footY: number,
+    moveX: number,
+    moveY: number
+  ): boolean {
+    const length = Math.hypot(moveX, moveY);
+    if (length === 0 || !this.isInStairsEntry(stairs, footX, footY)) {
+      return false;
+    }
+
+    const { climbX, climbY } = this.getStairsApproach(stairs, footX, footY);
+    const heading = (moveX * climbX + moveY * climbY) / length;
+    return heading >= this.STAIRS_MIN_HEADING;
+  }
+
+  isStairs(sprite: Phaser.GameObjects.GameObject): boolean {
+    const s = sprite as any;
+    const id = s.getData?.('decorId') || s.getData?.('item')?.id;
+    return id === FLOOR2_STAIRS_ID;
+  }
+
+  // The stairs are stored on the ground floor, but appear on both floors.
+  isOnFloor(sprite: Phaser.GameObjects.GameObject, floor: number): boolean {
+    if (this.isStairs(sprite)) return true;
+    return ((sprite as any).getData?.('floor') ?? 1) === floor;
+  }
+
+  isOnCurrentFloor(sprite: Phaser.GameObjects.GameObject): boolean {
+    return this.isOnFloor(sprite, this.decorService.currentFloor());
+  }
+
+  addDecorToGroup(
+    sprite: Phaser.Physics.Arcade.Sprite,
+    decorSprites: Phaser.GameObjects.Group
+  ): void {
+    decorSprites.add(sprite);
+    if (this.isStairs(sprite) && !this.stairsByGroup.has(decorSprites)) {
+      this.stairsByGroup.set(decorSprites, sprite);
+    }
+  }
+
+  // Called every frame, so this doesn't search the room.
+  findStairs(
+    decorSprites: Phaser.GameObjects.Group | null
+  ): Phaser.Physics.Arcade.Sprite | null {
+    return (decorSprites && this.stairsByGroup.get(decorSprites)) ?? null;
+  }
+
+  hasDecorAboveGroundFloor(
+    decorSprites: Phaser.GameObjects.Group | null
+  ): boolean {
+    return !!decorSprites
+      ?.getChildren()
+      .some(child => !this.isStairs(child) && !this.isOnFloor(child, 1));
+  }
+
+  // Going up on the ground floor, and a stairwell going down on Floor 2.
+  private applyStairsTexture(sprite: Phaser.GameObjects.Sprite): void {
+    const seDownKey = sprite.getData('seDownRenderKey') as string | undefined;
+    const swDownKey = sprite.getData('swDownRenderKey') as string | undefined;
+    if (!seDownKey || !swDownKey) return;
+
+    const isSw = sprite.getData('rotation') === 'SW';
+    const isGoingDown = this.decorService.currentFloor() === 2;
+    sprite.setTexture(
+      isGoingDown
+        ? isSw
+          ? swDownKey
+          : seDownKey
+        : sprite.getData(isSw ? 'swRenderKey' : 'seRenderKey')
+    );
+  }
+
+  applyFloorVisibility(sprite: Phaser.GameObjects.GameObject): void {
+    const isVisible = this.isOnCurrentFloor(sprite);
+    (sprite as Phaser.GameObjects.Sprite).setVisible(isVisible);
+    this.applyStairsTexture(sprite as Phaser.GameObjects.Sprite);
+
+    const body = (sprite as Phaser.Physics.Arcade.Sprite)
+      .body as Phaser.Physics.Arcade.Body | null;
+    if (body) {
+      body.enable = isVisible;
+    }
+  }
+
+  // The stairs occupy the same spot on both floors, so they can't overlap anything on either.
+  private canOverlap(
+    moving: Phaser.GameObjects.GameObject,
+    other: Phaser.GameObjects.GameObject
+  ): boolean {
+    return this.isStairs(moving) || this.isOnCurrentFloor(other);
   }
 
   addDecorToGame(
@@ -90,10 +393,12 @@ export class DecorManagerService {
         swRenderKey,
         this.BED_SW_HORIZONTAL_SKEW_DEGREES
       );
-      const swEffectiveRenderKey =
-        (item.id === this.BED_DECOR_ID || item.id === 'f61')
-          ? bedSwSkewRenderKey
-          : swSkewRenderKey;
+      const swEffectiveRenderKey = this.getSwRenderKey(
+        item,
+        swRenderKey,
+        swSkewRenderKey,
+        bedSwSkewRenderKey
+      );
       const seWallSkewRenderKey = this.ensureHorizontallySkewedTexture(
         scene,
         seRenderKey,
@@ -106,14 +411,14 @@ export class DecorManagerService {
         initialRotation === 'SW' ? swEffectiveRenderKey : seEffectiveRenderKey;
 
       const sprite = scene.physics.add.sprite(x, y, initialRenderKey);
-      sprite.setScale(this.DECOR_SCALE);
+      sprite.setScale(this.getScaleForItem(item));
       sprite.setAngle(
         this.getAngleForRotation(initialRotation, item.id, item.category)
       );
       this.applyOpaqueCollisionBounds(scene, sprite, initialRenderKey);
 
       sprite.setImmovable(true);
-      const isRug = item.name.toLowerCase().includes('rug') || item.id.toLowerCase().startsWith('rug') || item.imagePath.toLowerCase().includes('rug');
+      const isRug = isRugItem(item);
       sprite.setDepth(isRug ? 0.001 : 10);
       sprite.setData('item', item);
       sprite.setData('decorId', item.id);
@@ -121,6 +426,16 @@ export class DecorManagerService {
       sprite.setData('rotation', initialRotation);
       sprite.setData('seRenderKey', seEffectiveRenderKey);
       sprite.setData('swRenderKey', swEffectiveRenderKey);
+      if (item.id === FLOOR2_STAIRS_ID) {
+        sprite.setData(
+          'seDownRenderKey',
+          this.ensurePixelatedTexture(scene, this.STAIRS_DOWN_SE_KEY)
+        );
+        sprite.setData(
+          'swDownRenderKey',
+          this.ensurePixelatedTexture(scene, this.STAIRS_DOWN_SW_KEY)
+        );
+      }
 
       if (onSpriteAdded) {
         onSpriteAdded(sprite);
@@ -141,6 +456,19 @@ export class DecorManagerService {
     } else {
       loadAndAdd();
     }
+  }
+
+  private getSwRenderKey(
+    item: DecorItem,
+    plainKey: string,
+    skewKey: string,
+    bedSkewKey: string
+  ): string {
+    // The stairs' SW art is already drawn for that view.
+    if (item.id === FLOOR2_STAIRS_ID) return plainKey;
+    return item.id === this.BED_DECOR_ID || item.id === 'f61'
+      ? bedSkewKey
+      : skewKey;
   }
 
   private applyPixelFilter(scene: Phaser.Scene, textureKey: string): void {
@@ -338,6 +666,16 @@ export class DecorManagerService {
 
     decorSprites.remove(sprite);
     sprite.destroy();
+
+    if (this.stairsByGroup.get(decorSprites) === sprite) {
+      // An older save can hold a second staircase, which then takes over.
+      const next = decorSprites.getChildren().find(child => this.isStairs(child));
+      if (next) {
+        this.stairsByGroup.set(decorSprites, next as Phaser.Physics.Arcade.Sprite);
+      } else {
+        this.stairsByGroup.delete(decorSprites);
+      }
+    }
   }
 
   toggleRotation(sprite: Phaser.GameObjects.Sprite): void {
@@ -349,6 +687,7 @@ export class DecorManagerService {
 
     sprite.setTexture(nextKey);
     sprite.setData('rotation', nextRotation);
+    this.applyStairsTexture(sprite);
     sprite.setAngle(
       this.getAngleForRotation(
         nextRotation,
@@ -457,6 +796,12 @@ export class DecorManagerService {
     decorId?: string,
     decorCategory?: string
   ): number {
+    if (decorId === FLOOR2_STAIRS_ID) {
+      return rotation === 'SW'
+        ? -this.SE_LEFT_TILT_ANGLE
+        : this.SE_LEFT_TILT_ANGLE;
+    }
+
     if (rotation === 'SW') {
       if (decorId === this.LOUNGE_SOFA_CORNER_DECOR_ID) {
         return this.LOUNGE_SOFA_CORNER_SW_RIGHT_TILT_ANGLE;
@@ -501,13 +846,13 @@ export class DecorManagerService {
       let separatedThisPass = false;
 
       for (const item of decorSprites.getChildren()) {
-        if (item === sprite) continue;
+        if (item === sprite || !this.canOverlap(sprite, item)) continue;
 
         const otherSprite = item as Phaser.Physics.Arcade.Sprite;
         
         // Rugs don't cause or receive push-back
-        const isRug = (sprite.getData('item') as DecorItem)?.name.toLowerCase().includes('rug');
-        const isOtherRug = (otherSprite.getData('item') as DecorItem)?.name.toLowerCase().includes('rug');
+        const isRug = isRugItem(sprite.getData('item'));
+        const isOtherRug = isRugItem(otherSprite.getData('item'));
         if (isRug || isOtherRug) continue;
 
         const otherBody = otherSprite.body as Phaser.Physics.Arcade.Body | null;
@@ -629,7 +974,7 @@ export class DecorManagerService {
     // Simplified key rotation logic for preview
     const swSkewRenderKey = this.ensureHorizontallySkewedTexture(scene, swRenderKey, this.SW_HORIZONTAL_SKEW_DEGREES);
     const bedSwSkewRenderKey = this.ensureHorizontallySkewedTexture(scene, swRenderKey, this.BED_SW_HORIZONTAL_SKEW_DEGREES);
-    const swKeyEff = (item.id === this.BED_DECOR_ID || item.id === 'f61') ? bedSwSkewRenderKey : swSkewRenderKey;
+    const swKeyEff = this.getSwRenderKey(item, swRenderKey, swSkewRenderKey, bedSwSkewRenderKey);
     
     const seWallSkewRenderKey = this.ensureHorizontallySkewedTexture(scene, seRenderKey, this.SE_WALL_HORIZONTAL_SKEW_DEGREES);
     const seKeyEff = item.category === 'wall' ? seWallSkewRenderKey : seRenderKey;
@@ -638,7 +983,7 @@ export class DecorManagerService {
     
     ghost.setTexture(textureKey);
     ghost.setPosition(worldX, worldY);
-    ghost.setScale(this.DECOR_SCALE);
+    ghost.setScale(this.getScaleForItem(item));
     ghost.setAngle(this.getAngleForRotation(rotation, item.id, item.category));
     ghost.setAlpha(0.6);
     ghost.setDepth(100); 
@@ -667,16 +1012,18 @@ export class DecorManagerService {
     const isMovingWall = this.isWallDecor(sprite);
     const movingRotation = (sprite.getData('rotation') as string) || '';
     const movingItem = sprite.getData('item') as DecorItem | undefined;
-    const isMovingRug = movingItem?.name.toLowerCase().includes('rug') || movingItem?.imagePath.toLowerCase().includes('rug');
+    const isMovingRug = isRugItem(movingItem);
 
     if (isMovingRug) return false;
 
+    if (this.isBlockingStairs(sprite, decorSprites)) return true;
+
     for (const item of decorSprites.getChildren()) {
-      if (item === sprite) continue;
+      if (item === sprite || !this.canOverlap(sprite, item)) continue;
 
       const otherSprite = item as Phaser.Physics.Arcade.Sprite;
       const otherItem = otherSprite.getData('item') as DecorItem | undefined;
-      const isOtherRug = otherItem?.name.toLowerCase().includes('rug') || otherItem?.imagePath.toLowerCase().includes('rug');
+      const isOtherRug = isRugItem(otherItem);
       
       if (isOtherRug) continue;
 
@@ -722,6 +1069,7 @@ export class DecorManagerService {
 
     const counts: Record<string, number> = {};
     decorSprites.getChildren().forEach((child: any) => {
+      if (!this.isOnCurrentFloor(child)) return;
       const id = this.getDecorId(child);
       if (!id) return;
       counts[id] = (counts[id] || 0) + 1;
@@ -745,6 +1093,7 @@ export class DecorManagerService {
     });
 
     decorSprites.clear(true, true);
+    this.stairsByGroup.delete(decorSprites);
     this.decorService.activeCounts.set({});
   }
 
@@ -765,7 +1114,8 @@ export class DecorManagerService {
           decorId,
           x: child.x,
           y: child.y,
-          rotation: child.getData('rotation')
+          rotation: child.getData('rotation'),
+          floor: child.getData('floor') ?? 1
         } as DecorInstance;
       })
       .filter((instance): instance is DecorInstance => instance !== null);
@@ -794,7 +1144,8 @@ export class DecorManagerService {
       item: DecorItem,
       x: number,
       y: number,
-      rotation: string
+      rotation: string,
+      floor: number
     ) => void
   ): void {
     instances.forEach(instance => {
@@ -802,7 +1153,13 @@ export class DecorManagerService {
         .items()
         .find(i => i.id === instance.decorId);
       if (item) {
-        onDecorAdded(item, instance.x, instance.y, instance.rotation);
+        onDecorAdded(
+          item,
+          instance.x,
+          instance.y,
+          instance.rotation,
+          instance.floor ?? 1
+        );
       }
     });
   }
@@ -869,6 +1226,7 @@ export class DecorManagerService {
 
     for (const child of decorSprites.getChildren()) {
       const sprite = child as Phaser.Physics.Arcade.Sprite;
+      if (!sprite.visible) continue;
       const textureKey = sprite.texture.key;
       const bounds = this.opaqueBoundsCache.get(textureKey);
       if (!bounds) continue;
