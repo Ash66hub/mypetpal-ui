@@ -11,7 +11,8 @@ export class SnackbarService {
   openSnackbarWithAction(
     message: string,
     action: string = 'Close',
-    duration: number = 5000
+    duration: number = 5000,
+    onAction?: () => void
   ): void {
     const options: Partial<IndividualConfig> = {
       timeOut: duration,
@@ -19,7 +20,7 @@ export class SnackbarService {
       closeButton: false,
       tapToDismiss: false,
       positionClass: 'toast-top-right',
-      payload: { action }
+      payload: { action, onAction }
     };
 
     this.toastrService.show(message, '', options, 'snackbar');

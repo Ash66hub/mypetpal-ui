@@ -1,4 +1,5 @@
-import { NgModule } from '@angular/core';
+import { isDevMode, NgModule } from '@angular/core';
+import { provideServiceWorker } from '@angular/service-worker';
 import { AppComponent } from './app.component';
 import { BrowserModule } from '@angular/platform-browser';
 import { AuthenticationModule } from './core/authentication/authentication.module';
@@ -31,7 +32,11 @@ import { SharedModule } from './shared/shared.module';
   bootstrap: [AppComponent],
   providers: [
     provideAnimationsAsync(),
-    provideHttpClient(withInterceptors([httpInterceptor]))
+    provideHttpClient(withInterceptors([httpInterceptor])),
+    provideServiceWorker('ngsw-worker.js', {
+      enabled: !isDevMode(),
+      registrationStrategy: 'registerWhenStable:30000'
+    })
   ]
 })
 export class AppModule {}

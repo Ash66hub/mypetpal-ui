@@ -1,0 +1,10 @@
+{
+  "headers": [
+    {
+      "source": "/(ngsw-worker\\.js|ngsw\\.json|manifest\\.webmanifest)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" }
+      ]
+    }
+  ]
+}
