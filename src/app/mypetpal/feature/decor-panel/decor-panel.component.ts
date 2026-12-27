@@ -31,7 +31,10 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   private activeMouseHold = false;
   private pendingClientX = 0;
   private pendingClientY = 0;
-  private readonly longPressDurationMs = 260;
+  private pendingStartX = 0;
+  private pendingStartY = 0;
+  private readonly longPressDurationMs = 450;
+  private readonly longPressCancelDistancePx = 10;
   private shouldRestoreAfterMobileDrag = false;
 
   @Input() isVisiting: boolean = false;
@@ -161,6 +164,8 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     this.activeTouchIdentifier = touch.identifier;
     this.pendingClientX = touch.clientX;
     this.pendingClientY = touch.clientY;
+    this.pendingStartX = touch.clientX;
+    this.pendingStartY = touch.clientY;
     this.isLongTouchDragging = false;
     this.clearLongPressTimer();
 
@@ -190,6 +195,14 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     this.pendingClientY = touch.clientY;
 
     if (!this.isLongTouchDragging || !this.touchDraggingItem) {
+      const movedDistance = Math.hypot(
+        touch.clientX - this.pendingStartX,
+        touch.clientY - this.pendingStartY
+      );
+      if (movedDistance > this.longPressCancelDistancePx) {
+        this.clearLongPressTimer();
+        this.clearTouchDragState();
+      }
       return;
     }
 
