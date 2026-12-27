@@ -1,7 +1,8 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, Optional, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
 import { Observable } from 'rxjs';
+import { DebugService } from '../debug/debug.service';
 
 export const FLOOR2_STAIRS_ID = 'f105';
 const OPEN_DOORWAY_ID = 'w11';
@@ -508,7 +509,10 @@ export class DecorService {
 
   private apiUrl = environment.apiUrl + 'decor';
 
-  constructor(private http: HttpClient) {}
+  constructor(
+    private http: HttpClient,
+    @Optional() private debugService?: DebugService
+  ) {}
 
   public items = this.decorItems.asReadonly();
   public activeCounts = signal<Record<string, number>>({});
@@ -525,6 +529,9 @@ export class DecorService {
   }
 
   public isItemLocked(item: DecorItem): boolean {
+    if (item.id === FLOOR2_STAIRS_ID && this.debugService?.debugMode) {
+      return false;
+    }
     return item.levelRequired > this.userLevel();
   }
 
