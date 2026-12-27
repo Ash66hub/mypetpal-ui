@@ -37,6 +37,7 @@ export class PetCreationComponent implements OnInit {
 
   public selectedPetOption: PetType = PetType.GoldenRetriever_spritesheet;
   public selectedRoomOption: RoomKey = 'room1';
+  public isSubmitting = false;
 
   constructor(
     private fb: FormBuilder,
@@ -69,48 +70,54 @@ export class PetCreationComponent implements OnInit {
   }
 
   public async onSubmit() {
-    if (this.petForm.valid) {
-      if (!this.loginStreamService.hasAuthenticatedSession()) {
-        this.router.navigate(['/login']);
-        return;
+    if (this.isSubmitting || this.petForm.invalid) {
+      return;
+    }
+
+    if (!this.loginStreamService.hasAuthenticatedSession()) {
+      this.router.navigate(['/login']);
+      return;
+    }
+
+    this.isSubmitting = true;
+
+    const petType = this.petForm.get('petType')?.value as PetType;
+    const roomKey = this.petForm.get('roomKey')?.value as RoomKey;
+
+    const selection: PetSelection = {
+      petAssetKey: petType,
+      roomKey
+    };
+
+    const pet: Pet = {
+      petName: this.petForm.get('name')?.value,
+      petType,
+      petAvatar: petType,
+      selection,
+      petLevel: 1,
+      petStatus: PetStatus.NEUTRAL,
+      age: 0,
+      xp: 0,
+      happiness: 100,
+      health: 100
+    };
+
+    const id = localStorage.getItem('id');
+    const userId = localStorage.getItem('userId');
+    const identifier = id || userId;
+    if (identifier) {
+      try {
+        await this.petStream.createUserPet(identifier, pet);
+        localStorage.setItem('firstTimeTutorialPendingFor', identifier);
+        this.router.navigate(['/game']);
+      } catch (error) {
+        console.error('Error creating pet:', error);
+        this.isSubmitting = false;
       }
-
-      const petType = this.petForm.get('petType')?.value as PetType;
-      const roomKey = this.petForm.get('roomKey')?.value as RoomKey;
-
-      const selection: PetSelection = {
-        petAssetKey: petType,
-        roomKey
-      };
-
-      const pet: Pet = {
-        petName: this.petForm.get('name')?.value,
-        petType,
-        petAvatar: petType,
-        selection,
-        petLevel: 1,
-        petStatus: PetStatus.NEUTRAL,
-        age: 0,
-        xp: 0,
-        happiness: 100,
-        health: 100
-      };
-
-      const id = localStorage.getItem('id');
-      const userId = localStorage.getItem('userId');
-      const identifier = id || userId;
-      if (identifier) {
-        try {
-          await this.petStream.createUserPet(identifier, pet);
-          localStorage.setItem('firstTimeTutorialPendingFor', identifier);
-          this.router.navigate(['/game']);
-        } catch (error) {
-          console.error('Error creating pet:', error);
-        }
-      } else {
-        console.error('User identifier not found in localStorage');
-        this.router.navigate(['/login']);
-      }
+    } else {
+      console.error('User identifier not found in localStorage');
+      this.isSubmitting = false;
+      this.router.navigate(['/login']);
     }
   }
 }

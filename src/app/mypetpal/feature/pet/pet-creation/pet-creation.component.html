@@ -59,7 +59,7 @@
               mat-raised-button
               color="primary"
               type="submit"
-              [disabled]="petForm.invalid">
+              [disabled]="petForm.invalid || isSubmitting">
               Start
             </button>
           </div>
