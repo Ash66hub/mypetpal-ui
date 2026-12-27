@@ -5,8 +5,10 @@ import { filter, finalize, first, takeUntil } from 'rxjs/operators';
 import { timer } from 'rxjs';
 import { HealthService } from './core/health/health.service';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { SwUpdate, VersionReadyEvent } from '@angular/service-worker';
 import { ServerInfoDialogComponent } from './shared/dialogs/server-info-dialog.component';
 import { PetStreamService } from './mypetpal/feature/pet/pet-service/pet-stream.service';
+import { SnackbarService } from './shared/snackbar/snackbar.service';
 
 // Requests sent during a cold start can still fail shortly after it's over
 const LATE_FAILURE_WINDOW_MS = 30000;
@@ -29,7 +31,9 @@ export class AppComponent implements OnInit {
     private loginStream: LoginStreamService,
     private healthService: HealthService,
     private dialog: MatDialog,
-    private petStream: PetStreamService
+    private petStream: PetStreamService,
+    private swUpdate: SwUpdate,
+    private snackbar: SnackbarService
   ) {
     // Proactively check localStorage so the header doesn't flicker on load
     const token = localStorage.getItem('token');
@@ -66,6 +70,25 @@ export class AppComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    if (this.swUpdate.isEnabled) {
+      this.swUpdate.versionUpdates
+        .pipe(
+          filter((evt): evt is VersionReadyEvent => evt.type === 'VERSION_READY')
+        )
+        .subscribe(() => {
+          this.snackbar.openSnackbarWithAction(
+            'A new version of MyPetPal is ready!',
+            'Reload',
+            0,
+            () => {
+              void this.swUpdate
+                .activateUpdate()
+                .then(() => location.reload());
+            }
+          );
+        });
+    }
+
     this.healthService
       .checkServerHealth()
       .pipe(finalize(() => (this.isHealthChecking = false)))
