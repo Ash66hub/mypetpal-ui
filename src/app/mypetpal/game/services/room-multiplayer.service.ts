@@ -16,9 +16,12 @@ export class RoomMultiplayerService {
   private remotePetAssetKeyByUser = new Map<string, string>();
   private remotePetNameByUser = new Map<string, string>();
   private remoteIdleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private remoteLastMoveAt = new Map<string, number>();
+  private remoteStepDurations = new Map<string, number>();
   private textureLoadPromises = new Map<string, Promise<void>>();
-  private readonly REMOTE_MOVE_DURATION_MS = 160;
-  private readonly REMOTE_IDLE_DELAY_MS = 260;
+  private readonly REMOTE_MOVE_MIN_DURATION_MS = 150;
+  private readonly REMOTE_MOVE_MAX_DURATION_MS = 320;
+  private readonly REMOTE_IDLE_DELAY_MS = 380;
   private readonly REMOTE_SNAP_DISTANCE = 60;
 
   constructor(
@@ -116,16 +119,38 @@ export class RoomMultiplayerService {
         );
         if (!existingPet.visible || distance > this.REMOTE_SNAP_DISTANCE) {
           existingPet.setPosition(evt.x, evt.y);
+          this.remoteLastMoveAt.delete(evt.userId);
+          this.remoteStepDurations.delete(evt.userId);
           this.playRemoteIdleAnimation(scene, existingPet);
           return;
         }
 
         this.playRemoteMovementAnimation(scene, existingPet, evt.x, evt.y);
+
+        const now = Date.now();
+        const lastAt = this.remoteLastMoveAt.get(evt.userId);
+        this.remoteLastMoveAt.set(evt.userId, now);
+        let duration = this.REMOTE_MOVE_MIN_DURATION_MS;
+        if (lastAt !== undefined) {
+          const rawInterval = now - lastAt;
+          if (rawInterval > 0 && rawInterval <= 600) {
+            const clamped = Math.min(
+              this.REMOTE_MOVE_MAX_DURATION_MS,
+              Math.max(this.REMOTE_MOVE_MIN_DURATION_MS, rawInterval)
+            );
+            const prev =
+              this.remoteStepDurations.get(evt.userId) ??
+              this.REMOTE_MOVE_MIN_DURATION_MS;
+            duration = Math.round(prev * 0.5 + clamped * 0.5);
+          }
+        }
+        this.remoteStepDurations.set(evt.userId, duration);
+
         scene.tweens.add({
           targets: existingPet,
           x: evt.x,
           y: evt.y,
-          duration: this.REMOTE_MOVE_DURATION_MS,
+          duration,
           ease: 'Linear'
         });
 
@@ -181,6 +206,8 @@ export class RoomMultiplayerService {
         this.remotePetsByUser.delete(leftUserId);
         this.remotePetAssetKeyByUser.delete(leftUserId);
         this.remotePetNameByUser.delete(leftUserId);
+        this.remoteLastMoveAt.delete(leftUserId);
+        this.remoteStepDurations.delete(leftUserId);
         this.clearRemoteIdleTimer(leftUserId);
         callbacks.onRemotePetLeft(leftUserId, username);
       }
@@ -220,6 +247,8 @@ export class RoomMultiplayerService {
   private clearAllRemoteIdleTimers(): void {
     this.remoteIdleTimers.forEach(timer => clearTimeout(timer));
     this.remoteIdleTimers.clear();
+    this.remoteLastMoveAt.clear();
+    this.remoteStepDurations.clear();
   }
 
   private getOrCreateRemotePet(

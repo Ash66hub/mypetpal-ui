@@ -489,6 +489,17 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         ease: 'Linear',
         onComplete: () => this.onMoveComplete()
       });
+
+      const userId = localStorage.getItem('userId');
+      if (this.activeRoomId && userId) {
+        this.roomMultiplayer.syncPetPosition(
+          this.activeRoomId,
+          targetX,
+          targetY,
+          userId,
+          this.currentFloor
+        );
+      }
     }
   }
 
@@ -2733,17 +2744,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
     this.saveUserSettings();
     this.markLocalActivity();
-
-    const userId = localStorage.getItem('userId');
-    if (this.activeRoomId && userId && this.dog) {
-      this.roomMultiplayer.syncPetPosition(
-        this.activeRoomId,
-        this.dog.x,
-        this.dog.y,
-        userId,
-        this.currentFloor
-      );
-    }
   }
 
   private reportActivityThrottled(): void {
