@@ -22,7 +22,9 @@ export class PetService {
     try {
       const result = await lastValueFrom(this.http.get<Pet | Pet[]>(url));
       if (Array.isArray(result)) {
-        return result.length > 0 ? result[0] : null;
+        if (result.length === 0) return null;
+        // Prefer the pet with a Floor 2 room configured when duplicate pet rows exist.
+        return result.find(p => !!p.selection?.floor2RoomKey) ?? result[0];
       }
       return result || null;
     } catch (error: any) {
