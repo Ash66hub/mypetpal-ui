@@ -257,4 +257,49 @@ describe('GameComponentCore Floor 2', () => {
     expect(game.currentFloor).toBe(1);
     expect(game.remotePetFloors.get('9')).toBe(1);
   });
+
+  it('hides remote pet when they move to Floor 2 while viewer is on Floor 1', () => {
+    game.roomOwnerId = '9';
+    game.activeRoomId = '9';
+    game.currentFloor = 1;
+    game.initRoomMultiplayer();
+    const callbacks = roomMultiplayer.initializeRoom.calls.mostRecent().args[4];
+    const remoteSprite = {
+      setVisible: jasmine.createSpy('setVisible'),
+      shadow: { setVisible: jasmine.createSpy('shadowSetVisible') },
+      hoverText: {
+        setVisible: jasmine.createSpy('hoverSetVisible'),
+        setAlpha: jasmine.createSpy('hoverSetAlpha')
+      }
+    };
+
+    callbacks.onRemotePetSpawned('9', remoteSprite);
+    expect(remoteSprite.setVisible).toHaveBeenCalledWith(true);
+
+    callbacks.onRemotePetMoved('9', 1000, 1000, 2);
+    expect(game.remotePetFloors.get('9')).toBe(2);
+    expect(remoteSprite.setVisible).toHaveBeenCalledWith(false);
+    expect(remoteSprite.shadow.setVisible).toHaveBeenCalledWith(false);
+    expect(remoteSprite.hoverText.setVisible).toHaveBeenCalledWith(false);
+    expect(remoteSprite.hoverText.setAlpha).toHaveBeenCalledWith(0);
+  });
+
+  it('does not overwrite live remote floor state with stale snapshot settings during visit', async () => {
+    const settingsDeferred = deferred<any>();
+    game.isHomeViewMode = false;
+    game.roomOwnerId = '9';
+    game.gameScene.getWorldCenter = () => ({ x: 1000, y: 1000 });
+    settingsService.getSettings = () => ({
+      toPromise: () => settingsDeferred.promise
+    });
+    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy('spawnRemotePetSnapshot');
+
+    const snapshotPromise = game.spawnRoomOwnerSnapshotPet();
+    game.remotePetFloors.set('9', 2);
+    settingsDeferred.resolve({ lastPetX: 1015, lastPetY: 1025, lastFloor: 1 });
+    await snapshotPromise;
+
+    expect(game.remotePetFloors.get('9')).toBe(2);
+    expect(roomMultiplayer.spawnRemotePetSnapshot).not.toHaveBeenCalled();
+  });
 });
