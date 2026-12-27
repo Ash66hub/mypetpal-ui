@@ -1262,7 +1262,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     remotePet.setVisible(isVisible);
     (remotePet as any).shadow?.setVisible(isVisible);
-    (remotePet as any).hoverText?.setVisible(isVisible);
+    const hoverText = (remotePet as any).hoverText;
+    hoverText?.setVisible(isVisible);
+    if (!isVisible) {
+      hoverText?.setAlpha?.(0);
+    }
     this.remoteRestIcons.get(userId)?.setVisible(isVisible);
     this.remoteChatBubbles
       .get(userId)
@@ -2803,7 +2807,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
           this.applyRemotePetVisibility(userId);
         },
         onRemotePetMoved: (userId, x, y, floor) => {
-          this.remotePetFloors.set(userId, floor);
+          this.remotePetFloors.set(userId, Number(floor) === 2 ? 2 : 1);
           this.applyRemotePetVisibility(userId);
         },
         getLocalFloor: () => this.currentFloor,
@@ -2906,6 +2910,17 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       } catch {
         // Room owner settings are optional for snapshot view.
       }
+    }
+
+    // Do not let a stale settings snapshot override live SignalR floor/spawn state
+    // that arrived while the settings request was in flight.
+    if (
+      !this.scene ||
+      this.roomOwnerId !== ownerId ||
+      this.remotePets.has(ownerId) ||
+      (!this.isHomeViewMode && this.remotePetFloors.has(ownerId))
+    ) {
+      return;
     }
 
     // In view mode the viewer cannot walk up stairs, so follow an owner who
