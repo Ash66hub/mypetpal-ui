@@ -1149,7 +1149,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    if (this.scene !== scene) return;
+    if (this.scene !== scene) {
+      this.finishFloorTransition();
+      return;
+    }
 
     this.deselectDecor();
 
@@ -1245,7 +1248,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         floor
       );
     }
-    this.saveUserSettings();
+    if (!this.isVisiting) {
+      this.saveUserSettings();
+    }
   }
 
   private applyRemotePetVisibility(userId: string): void {

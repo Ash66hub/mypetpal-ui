@@ -221,7 +221,7 @@ export class PetMovementService {
           }
           continue;
         }
-        if (this.decorManagerService.isInStairsEntry(decor, x, footY, 8)) {
+        if (this.decorManagerService.isInStairsEntry(decor, x, footY, 2)) {
           continue;
         }
       }
