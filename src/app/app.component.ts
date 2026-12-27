@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, effect, OnInit } from '@angular/core';
 import { Router, NavigationEnd } from '@angular/router';
 import { LoginStreamService } from './core/login/login-service/login-stream.service';
 import { filter, finalize, first, takeUntil } from 'rxjs/operators';
@@ -10,6 +10,7 @@ import { ServerInfoDialogComponent } from './shared/dialogs/server-info-dialog.c
 import { PetStreamService } from './mypetpal/feature/pet/pet-service/pet-stream.service';
 import { SnackbarService } from './shared/snackbar/snackbar.service';
 import { PwaInstallService } from './core/pwa/pwa-install.service';
+import { InstallAppDialogComponent } from './shared/dialogs/install-app-dialog.component';
 
 // Requests sent during a cold start can still fail shortly after it's over
 const LATE_FAILURE_WINDOW_MS = 30000;
@@ -26,6 +27,7 @@ export class AppComponent implements OnInit {
   isServerDown = false;
   isHealthChecking = true;
   private serverInfoDialog?: MatDialogRef<ServerInfoDialogComponent>;
+  private hasShownInstallDialog = false;
 
   constructor(
     private router: Router,
@@ -35,13 +37,29 @@ export class AppComponent implements OnInit {
     private petStream: PetStreamService,
     private swUpdate: SwUpdate,
     private snackbar: SnackbarService,
-    private _pwaInstall: PwaInstallService
+    private pwaInstall: PwaInstallService
   ) {
     // Proactively check localStorage so the header doesn't flicker on load
     const token = localStorage.getItem('token');
     const userId = localStorage.getItem('userId');
     const refreshToken = localStorage.getItem('refreshToken');
     this.isLoggedIn = !!(token && userId && refreshToken);
+
+    // Show the install prompt once per page load until the app is installed.
+    effect(() => {
+      if (
+        !this.hasShownInstallDialog &&
+        this.pwaInstall.shouldShowInstallOption()
+      ) {
+        this.hasShownInstallDialog = true;
+        this.dialog.open(InstallAppDialogComponent, {
+          width: '380px',
+          maxWidth: 'calc(100vw - 32px)',
+          panelClass: 'custom-dialog-panel',
+          ariaLabel: 'Install MyPetPal'
+        });
+      }
+    });
   }
 
   openServerInfo(): void {
