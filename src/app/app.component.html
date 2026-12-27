@@ -1,4 +1,4 @@
-@if (isHealthChecking) {
+@if (isHealthChecking || isNavigating) {
   <div class="app-loading-overlay" role="status" aria-live="polite">
     <div class="loading-centre">
       <app-paw-spinner [diameter]="90"></app-paw-spinner>
