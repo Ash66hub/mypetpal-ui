@@ -1,5 +1,5 @@
 import { Component, OnInit, Input, DoCheck, OnDestroy, HostListener, Output, EventEmitter } from '@angular/core';
-import { DecorService, DecorItem } from '../../../core/decor/decor.service';
+import { DecorService, DecorItem, FLOOR2_STAIRS_ID } from '../../../core/decor/decor.service';
 import { LeaderboardPanelComponent } from '../leaderboard-panel/leaderboard-panel.component';
 import { SharedModule } from '../../../shared/shared.module';
 
@@ -97,8 +97,19 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     return this.decorService.isItemLocked(item);
   }
 
+  /** The Floor 2 stairs can only be placed on the ground floor. */
+  public isFloorRestricted(item: DecorItem): boolean {
+    return (
+      item.id === FLOOR2_STAIRS_ID && this.decorService.currentFloor() !== 1
+    );
+  }
+
+  public isBlocked(item: DecorItem): boolean {
+    return this.isLocked(item) || this.isFloorRestricted(item);
+  }
+
   public onDragStart(event: DragEvent, item: DecorItem): void {
-    if (this.isLocked(item)) {
+    if (this.isBlocked(item)) {
       event.preventDefault();
       return;
     }
@@ -137,7 +148,7 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   }
 
   public onTouchDragStart(event: TouchEvent, item: DecorItem): void {
-    if (this.isLocked(item)) {
+    if (this.isBlocked(item)) {
       return;
     }
 
@@ -215,7 +226,7 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   }
 
   public onMouseHoldStart(event: MouseEvent, item: DecorItem): void {
-    if (this.isLocked(item) || event.button !== 0) {
+    if (this.isBlocked(item) || event.button !== 0) {
       return;
     }
 

@@ -12,13 +12,6 @@ interface PetPreviewOption {
   previewPath: string;
 }
 
-interface RoomPreviewOption {
-  key: RoomKey;
-  label: string;
-  description: string;
-  previewPath: string;
-}
-
 @Component({
   selector: 'app-pet-creation',
   templateUrl: './pet-creation.component.html',
@@ -39,27 +32,6 @@ export class PetCreationComponent implements OnInit {
       label: 'Cat',
       description: 'Quick, curious, and sleek.',
       previewPath: '/assets/sprite-animation-cat.gif'
-    }
-  ];
-
-  public roomOptions: RoomPreviewOption[] = [
-    {
-      key: 'room1',
-      label: 'Room 1',
-      description: 'Serene Sage Sanctuary.',
-      previewPath: '/assets/room1.png'
-    },
-    {
-      key: 'room2',
-      label: 'Room 2',
-      description: 'Toasted Clay Studio.',
-      previewPath: '/assets/room2.png'
-    },
-    {
-      key: 'room3',
-      label: 'Room 3',
-      description: "Night Owl's Den.",
-      previewPath: '/assets/room3.png'
     }
   ];
 

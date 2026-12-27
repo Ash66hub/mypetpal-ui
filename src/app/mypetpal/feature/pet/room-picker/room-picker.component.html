@@ -1,0 +1,13 @@
+<div class="room-grid">
+  @for (room of roomOptions; track room.key) {
+    <button
+      type="button"
+      class="room-card"
+      [class.selected]="selected === room.key"
+      (click)="select(room.key)">
+      <img [src]="room.previewPath" [alt]="room.label" />
+      <span class="preview-title">{{ room.label }}</span>
+      <span class="preview-copy">{{ room.description }}</span>
+    </button>
+  }
+</div>

@@ -193,6 +193,7 @@ export class ProfileComponent implements OnInit {
       userId: parseInt(this.currentUser.userId.toString(), 10),
       lastPetX: this.userSettings?.lastPetX ?? 1000,
       lastPetY: this.userSettings?.lastPetY ?? 1027,
+      lastFloor: this.userSettings?.lastFloor ?? 1,
       lastCameraX: this.userSettings?.lastCameraX ?? 1000,
       lastCameraY: this.userSettings?.lastCameraY ?? 1000,
       zoomLevel: this.userSettings?.zoomLevel ?? 5,

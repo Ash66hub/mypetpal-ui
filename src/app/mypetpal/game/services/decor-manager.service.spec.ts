@@ -1,0 +1,167 @@
+import { signal } from '@angular/core';
+import { DecorManagerService } from './decor-manager.service';
+import {
+  DecorItem,
+  DecorService,
+  FLOOR2_STAIRS_ID,
+  isRugItem,
+  isWalkableItem
+} from '../../../core/decor/decor.service';
+
+function fakeSprite(data: Record<string, unknown>, bounds = { x: 0, y: 0 }) {
+  const values = new Map(Object.entries(data));
+  const body = {
+    enable: true,
+    x: bounds.x,
+    y: bounds.y,
+    right: bounds.x + 10,
+    bottom: bounds.y + 10,
+    updateFromGameObject: () => {}
+  };
+  return {
+    body,
+    depth: 10,
+    visible: true,
+    getData: (key: string) => values.get(key),
+    setVisible(value: boolean) {
+      this.visible = value;
+    }
+  } as any;
+}
+
+function fakeGroup(children: any[]) {
+  return { getChildren: () => children } as any;
+}
+
+describe('decor item helpers', () => {
+  const catalogue = new DecorService({} as any).items();
+  const idsWhere = (test: (item: DecorItem) => boolean) =>
+    catalogue
+      .filter(test)
+      .map(item => item.id)
+      .sort();
+
+  it('treats exactly the four rugs as rugs', () => {
+    expect(idsWhere(isRugItem)).toEqual(['f77', 'f79', 'f81', 'f83']);
+  });
+
+  it('treats the rugs and the open doorway as walkable', () => {
+    expect(idsWhere(isWalkableItem)).toEqual(['f77', 'f79', 'f81', 'f83', 'w11']);
+  });
+});
+
+describe('DecorManagerService stairs lookup', () => {
+  const stairsSprite = () =>
+    ({
+      active: true,
+      getData: (key: string) => (key === 'decorId' ? FLOOR2_STAIRS_ID : undefined),
+      destroy() {}
+    }) as any;
+  const chairSprite = () =>
+    ({ active: true, getData: () => 'f11', destroy() {} }) as any;
+
+  const realGroup = () => {
+    const children: any[] = [];
+    return {
+      getChildren: jasmine.createSpy('getChildren').and.returnValue(children),
+      add: (child: any) => children.push(child),
+      remove: (child: any) => children.splice(children.indexOf(child), 1),
+      clear: () => children.splice(0)
+    } as any;
+  };
+
+  let service: DecorManagerService;
+
+  beforeEach(() => {
+    service = new DecorManagerService(
+      { activeCounts: signal({}) } as any,
+      {} as any
+    );
+  });
+
+  it('finds added stairs without scanning the group', () => {
+    const group = realGroup();
+    const stairs = stairsSprite();
+    service.addDecorToGroup(chairSprite(), group);
+    service.addDecorToGroup(stairs, group);
+    group.getChildren.calls.reset();
+
+    expect(service.findStairs(group)).toBe(stairs);
+    expect(group.getChildren).not.toHaveBeenCalled();
+  });
+
+  it('forgets the stairs when deleted or cleared', () => {
+    const group = realGroup();
+    const stairs = stairsSprite();
+    service.addDecorToGroup(stairs, group);
+    service.deleteDecor(stairs, group);
+    expect(service.findStairs(group)).toBeNull();
+
+    service.addDecorToGroup(stairs, group);
+    service.clearAllDecor(group);
+    expect(service.findStairs(group)).toBeNull();
+  });
+});
+
+describe('DecorManagerService floors', () => {
+  const chair: DecorItem = {
+    id: 'f11',
+    name: 'Chair',
+    category: 'furniture',
+    imagePath: 'chair_SE.png',
+    levelRequired: 1
+  };
+  const chairOn = (floor: number, bounds?: { x: number; y: number }) =>
+    fakeSprite({ decorId: 'f11', item: chair, floor }, bounds);
+  const stairs = (bounds?: { x: number; y: number }) =>
+    fakeSprite({ decorId: FLOOR2_STAIRS_ID, floor: 1 }, bounds);
+
+  let decorService: any;
+  let service: DecorManagerService;
+
+  beforeEach(() => {
+    decorService = {
+      currentFloor: signal(1),
+      activeCounts: signal<Record<string, number>>({}),
+      getLimitForItem: () => 2
+    };
+    service = new DecorManagerService(decorService, {} as any);
+  });
+
+  it('applies limits to each floor separately', () => {
+    const group = fakeGroup([chairOn(1), chairOn(1)]);
+    expect(service.canAddMoreDecor(chair, group)).toBeFalse();
+    decorService.currentFloor.set(2);
+    expect(service.canAddMoreDecor(chair, group)).toBeTrue();
+  });
+
+  it('ignores items on the other floor when checking overlap', () => {
+    const moving = chairOn(1);
+    expect(service.checkDecorOverlap(moving, fakeGroup([moving, chairOn(2)]))).toBeFalse();
+    expect(service.checkDecorOverlap(moving, fakeGroup([moving, chairOn(1)]))).toBeTrue();
+  });
+
+  it('checks the stairs against both floors', () => {
+    const moving = stairs();
+    expect(service.checkDecorOverlap(moving, fakeGroup([moving, chairOn(2)]))).toBeTrue();
+  });
+
+  it('hides and disables sprites on the other floor, but not the stairs', () => {
+    const groundChair = chairOn(1);
+    const steps = stairs();
+    decorService.currentFloor.set(2);
+
+    service.applyFloorVisibility(groundChair);
+    service.applyFloorVisibility(steps);
+
+    expect(groundChair.visible).toBeFalse();
+    expect(groundChair.body.enable).toBeFalse();
+    expect(steps.visible).toBeTrue();
+    expect(steps.body.enable).toBeTrue();
+  });
+
+  it('finds decor above the ground floor, ignoring the stairs', () => {
+    expect(service.hasDecorAboveGroundFloor(fakeGroup([chairOn(1), stairs()]))).toBeFalse();
+    expect(service.hasDecorAboveGroundFloor(fakeGroup([chairOn(2), stairs()]))).toBeTrue();
+  });
+});

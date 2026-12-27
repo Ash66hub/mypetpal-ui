@@ -3,6 +3,24 @@ import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
 import { Observable } from 'rxjs';
 
+export const FLOOR2_STAIRS_ID = 'f105';
+const OPEN_DOORWAY_ID = 'w11';
+
+export function isRugItem(item?: DecorItem | null): boolean {
+  if (!item) return false;
+
+  return (
+    item.name.toLowerCase().includes('rug') ||
+    item.id.toLowerCase().startsWith('rug') ||
+    item.imagePath.toLowerCase().includes('rug')
+  );
+}
+
+// Decor the pet walks over rather than around.
+export function isWalkableItem(item?: DecorItem | null): boolean {
+  return item?.id === OPEN_DOORWAY_ID || isRugItem(item);
+}
+
 export interface DecorItem {
   id: string;
   name: string;
@@ -18,6 +36,7 @@ export interface DecorInstance {
   x: number;
   y: number;
   rotation: string;
+  floor?: number;
 }
 
 @Injectable({
@@ -388,7 +407,7 @@ export class DecorService {
       name: 'Floor 2',
       category: 'furniture',
       imagePath: 'assets/decor/furniture/stairs_SE.png',
-      levelRequired: 99
+      levelRequired: 15
     },
     {
       id: 'f107',
@@ -493,6 +512,7 @@ export class DecorService {
 
   public items = this.decorItems.asReadonly();
   public activeCounts = signal<Record<string, number>>({});
+  public currentFloor = signal<number>(1);
   public isRoomLoaded = signal<boolean>(false);
 
   // Updated from GameComponent using real level data.
@@ -520,6 +540,9 @@ export class DecorService {
   }
 
   public getLimitForItem(item: DecorItem): number {
+    if (item.id === FLOOR2_STAIRS_ID) {
+      return 1;
+    }
     if (item.category === 'wall') {
       return item.id === 'w7' || item.id === 'w3' ? 50 : 20;
     }

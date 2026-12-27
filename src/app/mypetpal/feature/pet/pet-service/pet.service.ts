@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { environment } from '../../../../../environments/environment';
-import { Pet } from '../pet';
+import { Pet, RoomKey } from '../pet';
 import { lastValueFrom } from 'rxjs';
 
 @Injectable({
@@ -32,6 +32,12 @@ export class PetService {
       console.error(`Error fetching pet for UserID: ${userId}`, error);
       throw error;
     }
+  }
+
+  public setFloor2Room(petId: string | number, roomKey: RoomKey): Promise<Pet> {
+    return lastValueFrom(
+      this.http.put<Pet>(`${this.apiUrl}Pets/${petId}/floor2-room`, { roomKey })
+    );
   }
 
   public createPet(pet: Pet, userId: string): Promise<Pet> {

@@ -64,13 +64,19 @@ export class GameSceneService {
   preloadAssets(
     scene: Phaser.Scene,
     petAssetKey: string,
-    roomAssetKey: string
+    roomAssetKey: string,
+    floor2RoomKey?: string | null
   ): void {
     scene.load.spritesheet(petAssetKey, `/assets/${petAssetKey}.png`, {
       frameWidth: 32,
       frameHeight: 32
     });
     scene.load.image(roomAssetKey, `/assets/${roomAssetKey}.png`);
+    if (floor2RoomKey && floor2RoomKey !== roomAssetKey) {
+      scene.load.image(floor2RoomKey, `/assets/${floor2RoomKey}.png`);
+    }
+    scene.load.image('f105_down_SE', '/assets/decor/furniture/stairsDown_SE.png');
+    scene.load.image('f105_down_SW', '/assets/decor/furniture/stairsDown_SW.png');
     scene.load.image('rotate', '/assets/rotate.png');
     scene.load.image('trash', '/assets/delete.png');
     scene.load.image('rest', '/assets/rest.png');
@@ -132,6 +138,43 @@ export class GameSceneService {
     setTimeout(() => onSceneReady(scene), 400);
 
     return dog;
+  }
+
+  ensureRoomTexture(scene: Phaser.Scene, roomAssetKey: string): Promise<void> {
+    if (scene.textures.exists(roomAssetKey)) {
+      return Promise.resolve();
+    }
+
+    return new Promise((resolve, reject) => {
+      const completeEvent = `filecomplete-image-${roomAssetKey}`;
+      const onComplete = () => {
+        scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+        resolve();
+      };
+      const onError = (file: Phaser.Loader.File) => {
+        if (file.key !== roomAssetKey) return;
+        scene.load.off(completeEvent, onComplete);
+        scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+        reject(new Error(`Failed to load room ${roomAssetKey}`));
+      };
+
+      scene.load.once(completeEvent, onComplete);
+      scene.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+      scene.load.image(roomAssetKey, `/assets/${roomAssetKey}.png`);
+      scene.load.start();
+    });
+  }
+
+  setRoomTexture(scene: Phaser.Scene, roomAssetKey: string): void {
+    const room = (scene as any).roomImage as
+      | Phaser.GameObjects.Image
+      | undefined;
+    if (!room) return;
+
+    room.setTexture(roomAssetKey);
+    // The room images differ slightly in width, so the scale must be recalculated.
+    room.displayWidth = 600;
+    room.scaleY = room.scaleX;
   }
 
   private createAnimations(scene: Phaser.Scene, petAssetKey: string): void {
