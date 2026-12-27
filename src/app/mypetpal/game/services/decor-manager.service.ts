@@ -45,10 +45,8 @@ export class DecorManagerService {
   // the pet trapped inside the unarmed zone.
   private readonly STAIRS_ARRIVAL_DISTANCE = 12;
   // The walkway kept clear of furniture, so the pet can always get to and from the stairs.
-  private readonly STAIRS_WALKWAY_LENGTH = 26;
-  private readonly STAIRS_WALKWAY_HALF_WIDTH = 14;
-  // The pet collides at its centre, but stands on its feet this far below it.
-  private readonly PET_FOOT_OFFSET = 10;
+  private readonly STAIRS_WALKWAY_LENGTH = 16;
+  private readonly STAIRS_WALKWAY_HALF_WIDTH = 10;
   private readonly DECOR_PIXEL_BLOCK_SIZE = 1;
   private readonly SW_HORIZONTAL_SKEW_DEGREES = 15;
   private readonly SE_WALL_HORIZONTAL_SKEW_DEGREES = -5;
@@ -201,30 +199,28 @@ export class DecorManagerService {
     return isInWalkway || (floor === 2 && this.isInStairwell(stairs, x, y));
   }
 
-  // Collision bodies cover half of the art in each direction, so this doubles them.
+  // Only test the item's actual collision body (ignoring wall decor and walkable items)
+  // so furniture that doesn't collide with the stairs or walkway doesn't block placement.
   private blocksStairsArea(
     decor: Phaser.Physics.Arcade.Sprite,
     stairs: Phaser.GameObjects.Sprite,
     floor: number
   ): boolean {
     const body = decor.body as Phaser.Physics.Arcade.Body | null;
-    if (!body || isWalkableItem(decor.getData('item'))) return false;
+    if (!body || isWalkableItem(decor.getData('item')) || this.isWallDecor(decor)) {
+      return false;
+    }
 
     body.updateFromGameObject();
-    const centerX = (body.x + body.right) / 2;
-    const centerY = (body.y + body.bottom) / 2;
     const width = body.right - body.x;
     const height = body.bottom - body.y;
     const samples = 4;
 
-    for (let i = -samples; i <= samples; i++) {
-      for (let j = -samples; j <= samples; j++) {
-        const x = centerX + (width * i) / samples;
-        const y = centerY + (height * j) / samples;
-        if (
-          this.isInStairsKeepClearArea(stairs, x, y, floor) ||
-          this.isInStairsKeepClearArea(stairs, x, y + this.PET_FOOT_OFFSET, floor)
-        ) {
+    for (let i = 0; i <= samples; i++) {
+      for (let j = 0; j <= samples; j++) {
+        const x = body.x + (width * i) / samples;
+        const y = body.y + (height * j) / samples;
+        if (this.isInStairsKeepClearArea(stairs, x, y, floor)) {
           return true;
         }
       }

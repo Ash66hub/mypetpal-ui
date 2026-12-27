@@ -164,4 +164,58 @@ describe('DecorManagerService floors', () => {
     expect(service.hasDecorAboveGroundFloor(fakeGroup([chairOn(1), stairs()]))).toBeFalse();
     expect(service.hasDecorAboveGroundFloor(fakeGroup([chairOn(2), stairs()]))).toBeTrue();
   });
+
+  it('ignores wall decor when checking if stairs are blocked', () => {
+    const wallPoster = fakeSprite(
+      {
+        decorId: 'w5',
+        decorCategory: 'wall',
+        item: {
+          id: 'w5',
+          name: 'Poster',
+          category: 'wall',
+          imagePath: 'poster_SE.png',
+          levelRequired: 1
+        },
+        floor: 1
+      },
+      { x: 0, y: 0 }
+    );
+    const placedStairs = {
+      ...stairs({ x: 0, y: 0 }),
+      x: 0,
+      y: 0,
+      displayWidth: 50,
+      displayHeight: 50,
+      originX: 0.5,
+      originY: 0.5
+    };
+    spyOn<any>(service, 'isInStairsKeepClearArea').and.returnValue(true);
+
+    expect(
+      service.isBlockingStairs(placedStairs as any, fakeGroup([placedStairs, wallPoster]))
+    ).toBeFalse();
+  });
+
+  it('only tests actual collision body bounds instead of doubling them for stairs', () => {
+    const nearbyChair = chairOn(1, { x: 20, y: 0 });
+    const placedStairs = {
+      ...stairs({ x: 0, y: 0 }),
+      x: 0,
+      y: 0,
+      displayWidth: 50,
+      displayHeight: 50,
+      originX: 0.5,
+      originY: 0.5
+    };
+    // Only mark x <= 18 as inside keep-clear area. Doubling the body [20..30]
+    // would sample down to x=15 and falsely block; actual body stays at [20..30].
+    spyOn<any>(service, 'isInStairsKeepClearArea').and.callFake(
+      (_stairs: any, x: number) => x <= 18
+    );
+
+    expect(
+      service.isBlockingStairs(placedStairs as any, fakeGroup([placedStairs, nearbyChair]))
+    ).toBeFalse();
+  });
 });
