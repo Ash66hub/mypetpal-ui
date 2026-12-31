@@ -1,49 +1,78 @@
 import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { DecorPanelComponent } from './decor-panel.component';
-import { DecorItem, DecorService, FLOOR2_STAIRS_ID } from '../../../core/decor/decor.service';
+import {
+  DecorItem,
+  DecorService,
+  FLOOR2_STAIRS_ID
+} from '../../../core/decor/decor.service';
 import { DebugService } from '../../../core/debug/debug.service';
 
-describe('DecorPanelComponent floor restriction', () => {
-  const stairs: DecorItem = {
-    id: FLOOR2_STAIRS_ID,
-    name: 'Floor 2',
-    category: 'furniture',
-    imagePath: 'assets/decor/furniture/stairs_SE.png',
-    levelRequired: 15
-  };
-  const chair: DecorItem = {
-    id: 'f11',
-    name: 'Chair',
-    category: 'furniture',
-    imagePath: 'assets/decor/furniture/chair_SE.png',
-    levelRequired: 1
-  };
+const mouseEvent = (clientX = 0, clientY = 0) =>
+  ({
+    preventDefault: jasmine.createSpy('preventDefault'),
+    button: 0,
+    buttons: 1,
+    clientX,
+    clientY
+  }) as any;
 
-  let currentFloor: ReturnType<typeof signal<number>>;
-  let component: DecorPanelComponent;
+describe('DecorPanelComponent dragging and floor restriction', () => {
+  let decorService: DecorService;
+  let panel: DecorPanelComponent;
+
+  const bed = () => decorService.items().find(item => item.id === 'f5')!;
+  const stairs = () =>
+    decorService.items().find(item => item.id === FLOOR2_STAIRS_ID)!;
+  const chair = () => decorService.items().find(item => item.id === 'f11')!;
 
   beforeEach(() => {
-    currentFloor = signal(1);
-    component = new DecorPanelComponent({
-      currentFloor,
-      isItemLocked: () => false
-    } as any);
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()]
+    });
+    decorService = TestBed.inject(DecorService);
+    decorService.userLevel.set(20);
+    panel = new DecorPanelComponent(decorService);
   });
 
-  it('allows dragging Floor 2 stairs on Floor 1', () => {
-    expect(component.isFloorRestricted(stairs)).toBeFalse();
-    expect(component.isBlocked(stairs)).toBeFalse();
+  it('starts a mouse drag once the pointer moves, and cancels on request', () => {
+    panel.onMouseDown(mouseEvent(), bed());
+    expect(panel.touchGhostItem).toBeNull();
+    panel.onMouseMove(mouseEvent(50));
+    expect(panel.touchGhostItem).toBe(bed());
+
+    panel.cancelDrag();
+    expect(panel.touchGhostItem).toBeNull();
   });
 
-  it('blocks dragging Floor 2 stairs while on Floor 2', () => {
-    currentFloor.set(2);
-    expect(component.isFloorRestricted(stairs)).toBeTrue();
-    expect(component.isBlocked(stairs)).toBeTrue();
-    expect(component.isFloorRestricted(chair)).toBeFalse();
+  it('ignores a drag of a locked item', () => {
+    decorService.userLevel.set(1);
+    const locked = decorService.items().find(item => item.levelRequired > 1)!;
+    const event = mouseEvent();
 
-    const event = { preventDefault: jasmine.createSpy('preventDefault') } as any;
-    component.onDragStart(event, stairs);
-    expect(event.preventDefault).toHaveBeenCalled();
+    panel.onMouseDown(event, locked);
+    panel.onMouseMove(mouseEvent(50));
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(panel.touchGhostItem).toBeNull();
+  });
+
+  it('allows dragging Floor 2 stairs on Floor 1, and blocks them on Floor 2', () => {
+    expect(panel.isFloorRestricted(stairs())).toBeFalse();
+    expect(panel.isBlocked(stairs())).toBeFalse();
+
+    decorService.currentFloor.set(2);
+    expect(panel.isFloorRestricted(stairs())).toBeTrue();
+    expect(panel.isBlocked(stairs())).toBeTrue();
+    expect(panel.isFloorRestricted(chair())).toBeFalse();
+
+    const event = mouseEvent();
+    panel.onMouseDown(event, stairs());
+    panel.onMouseMove(mouseEvent(50));
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(panel.touchGhostItem).toBeNull();
   });
 });
 
@@ -52,7 +81,7 @@ describe('DecorPanelComponent touch hold and scroll', () => {
     id: 'f11',
     name: 'Chair',
     category: 'furniture',
-    imagePath: 'assets/decor/furniture/chair_SE.png',
+    imagePath: 'assets/decor/v2/furniture/chair_SE.png',
     levelRequired: 1
   };
 
@@ -109,14 +138,14 @@ describe('DecorService Floor 2 developer mode unlock', () => {
     id: FLOOR2_STAIRS_ID,
     name: 'Floor 2',
     category: 'furniture',
-    imagePath: 'assets/decor/furniture/stairs_SE.png',
+    imagePath: 'assets/decor/v2/furniture/stairs_SE.png',
     levelRequired: 15
   };
   const sofa: DecorItem = {
     id: 'f19',
     name: 'Sofa',
     category: 'furniture',
-    imagePath: 'assets/decor/furniture/sofa_SE.png',
+    imagePath: 'assets/decor/v2/furniture/loungeSofaCorner_SE.png',
     levelRequired: 15
   };
 

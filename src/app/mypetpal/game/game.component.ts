@@ -1,6 +1,5 @@
-import { Component } from '@angular/core';
+import { Component, NgZone } from '@angular/core';
 import { Router, ActivatedRoute } from '@angular/router';
-import { NgZone } from '@angular/core';
 import { PetStreamService } from '../feature/pet/pet-service/pet-stream.service';
 import { PetService } from '../feature/pet/pet-service/pet.service';
 import { DecorService } from '../../core/decor/decor.service';
@@ -23,8 +22,6 @@ import { GameComponentCore } from './game.component.base';
   standalone: false
 })
 export class GameComponent extends GameComponentCore {
-  public activeMinigame: string | null = null;
-
   constructor(
     petStreamService: PetStreamService,
     petService: PetService,
@@ -63,28 +60,25 @@ export class GameComponent extends GameComponentCore {
     );
   }
 
-
   public handleLaunchMinigame(gameName: string): void {
-    this.activeMinigame = gameName;
-    this.backgroundMusicService.applyPreferences(false, 0); // Stop main music by force-disabling
+    this.onMinigameOpened(gameName);
+    this.backgroundMusicService.applyPreferences(false, 0);
     if (this.game) {
       this.game.scene.pause('GameScene');
     }
   }
 
   public handleMinigameClosed(result: { score: number; exp: number }): void {
-    this.activeMinigame = null;
-    this.syncBackgroundMusic(); // Restore main music based on user settings
+    this.onMinigameClosed();
+    this.syncBackgroundMusic();
     if (this.game) {
       this.game.scene.resume('GameScene');
     }
 
     if (result && result.exp > 0) {
       this.playerLevelService.awardMiniGameExperience(result.exp);
-      this.toastMessage = `Mini Game Over! You\'ve earned ${result.exp} EXP!`;
-      setTimeout(() => (this.toastMessage = null), 3000);
+      this.showToast(`Mini Game Over! You've earned ${result.exp} EXP!`);
     }
-
   }
 
   public isMusicEnabled(): boolean {
@@ -98,5 +92,4 @@ export class GameComponent extends GameComponentCore {
   public getPetSpriteAsset(): string {
     return this.selectedPetAssetKey + '.png';
   }
-
 }

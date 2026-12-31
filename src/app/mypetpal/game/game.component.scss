@@ -60,7 +60,19 @@
     align-items: center;
     gap: 6px;
     box-shadow: 0 4px 0 rgba(9, 11, 33, 0.9);
-    transform: translate(-50%, -50px);
+    transform: translate(22px, 22px);
+
+    .key-hint {
+        opacity: 0.7;
+    }
+
+    @media (pointer: coarse) {
+        transform: translate(-50%, -84px);
+
+        .key-hint {
+            display: none;
+        }
+    }
 
     .ghost-label {
         color: #ffe9b4;

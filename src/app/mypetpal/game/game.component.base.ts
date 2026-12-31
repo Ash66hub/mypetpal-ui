@@ -19,8 +19,7 @@ import {
   DecorItem,
   DecorService,
   DecorInstance,
-  FLOOR2_STAIRS_ID,
-  isRugItem
+  FLOOR2_STAIRS_ID
 } from '../../core/decor/decor.service';
 import {
   UserSettingsService,
@@ -31,6 +30,28 @@ import { FriendService } from '../../core/social/friend.service';
 import { ChatService } from './services/chat.service';
 import { PetMovementService } from './services/pet-movement.service';
 import { DecorManagerService } from './services/decor-manager.service';
+import { Bedtime, BedtimePet } from './services/bedtime';
+import { DecorEditor } from './services/decor-editor';
+import { DecorLayer, PlacedDecor } from './services/decor-layer';
+import { LayoutSaver, RoomLayoutSaverService } from './services/layout-saver';
+import { slideStep } from './grid/collision';
+import { Placement } from './grid/grid-types';
+import { RoomLayout, readLayout } from './grid/legacy-layout';
+import { Occupancy, OccupancyOptions, snap } from './grid/placement';
+import {
+  isOnFloor,
+  petAtFoot,
+  petFoot,
+  toGrid,
+  toWorld
+} from './grid/room-projection';
+import {
+  isNearStairsEntry,
+  stairsEndsFitInRoom,
+  stairsEntryPoint,
+  stairsWalkedInto,
+  stairsWalkwayClaims
+} from './grid/stairs';
 import { PlayerLevelService } from './services/player-level.service';
 import { RoomMultiplayerService } from './services/room-multiplayer.service';
 import { GameSceneService } from './services/game-scene.service';
@@ -41,12 +62,24 @@ import { Floor2RoomDialogComponent } from '../feature/pet/room-picker/floor2-roo
 
 const DECOR_RETRY_INTERVAL_MS = 5000;
 const FLOOR_FADE_MS = 180;
-// The climb fires a step before the entry zone, so leaving it has to mean more than that step.
-const STAIRS_REARM_MARGIN = 4;
+/** How far (game px) a press may wander and still count as a tap. */
+const TAP_SLOP = 8;
+/** Diagonal steps follow the 2:1 floor, at the speed the old 45° ones had. */
+const DIAGONAL_Y = Math.sqrt(2 / 5);
+const DIAGONAL_X = 2 * DIAGONAL_Y;
+/** Keeps the pet's feet off the very edge of the floor. */
+const FLOOR_MARGIN = 0.14;
+const SETTINGS_SAVE_DELAY_MS = 5000;
+/** A pet's shadow sits just under it without slipping behind the furniture it's in front of. */
+const SHADOW_DEPTH_GAP = 0.00002;
+/** Extra margin (in cells) outside the stairs entry before the trigger re-arms after arriving. */
+const STAIRS_REARM_CELLS = 0.42;
 
 @Directive()
 export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('sidePanels') sidePanels?: GameSidePanelsComponent;
+
+  public activeMinigame: string | null = null;
 
   protected game!: Phaser.Game;
   private dog: any;
@@ -79,7 +112,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     decor: { display: 'none' },
     friends: { display: 'none' }
   };
-  
+
   public touchDraggingItemSelf: DecorItem | null = null;
   public touchGhostX = 0;
   public touchGhostY = 0;
@@ -92,7 +125,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   protected selectedPetAssetKey: string = 'GoldenRetriever_spritesheet';
   private selectedRoomKey: RoomKey = 'room1';
   private floor2RoomKey: RoomKey | null = null;
-  private currentFloor = 1;
+  private currentFloor: 1 | 2 = 1;
   private isFloorTransitioning = false;
   // The pet has to step off the stairs before they can be used again.
   private isStairsArmed = false;
@@ -102,6 +135,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private isGroundFloorForced = false;
   private remotePetFloors: Map<string, number> = new Map();
   private readonly dialog = inject(MatDialog);
+  private readonly rootLayoutSaver = inject(RoomLayoutSaverService, {
+    optional: true
+  });
+  private readonly fallbackLayoutSaver?: LayoutSaver;
+  private unsubscribeLayoutSaver?: () => void;
 
   public roomOwnerId: string | null = null;
   public roomOwnerUsername: string | null = null;
@@ -114,13 +152,29 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     new Map();
   private chatBubbles: Phaser.GameObjects.Container[] = [];
 
-  private decorSprites: Phaser.GameObjects.Group | null = null;
-  private selectedDecor: Phaser.GameObjects.Sprite | null = null;
+  private decorLayer: DecorLayer | null = null;
+  private decorEditor: DecorEditor | null = null;
+  private bedtime: Bedtime | null = null;
+  private hasExplainedBedtime = false;
   private decorToolbox: Phaser.GameObjects.Container | null = null;
-  private selectionBorder: Phaser.GameObjects.Graphics | null = null;
   private isDraggingDecor = false;
-  private touchDragGhost: Phaser.Physics.Arcade.Sprite | null = null;
-  private html5DragItem: DecorItem | null = null;
+  /** Suppresses camera panning while the mouse button stays down after Esc cancels a decor move (L1b). */
+  private suppressPanUntilRelease = false;
+  private decorPress: {
+    x: number;
+    y: number;
+    hit: PlacedDecor | null;
+    /** Pressed on the selected item, so moving drags it instead of panning. */
+    grabbed: boolean;
+    moved: boolean;
+  } | null = null;
+  /** Bumped whenever the layout is reset, so slower loads can tell they're stale. */
+  private layoutGeneration = 0;
+  /** Per-floor layouts so switching or saving floors preserves both Floor 1 and Floor 2. */
+  private floorLayouts: Record<1 | 2, RoomLayout> = {
+    1: { placements: [], unknown: [] },
+    2: { placements: [], unknown: [] }
+  };
 
   private arrowGroup: Phaser.GameObjects.Group | null = null;
   private arrowsVisible = false;
@@ -143,9 +197,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private readonly restIconOffsetX = 8;
   private readonly restIconOffsetY = 15;
   private readonly restIconScale = 0.03;
-  private readonly depthScale = 0.01;
-  private readonly shadowDepthOffset = 0.2;
-  private readonly spriteFootOffsetFactor = 0.35;
   private readonly minZoomLevel = 2;
   private readonly maxZoomLevel = 12;
   private readonly defaultZoomLevel = 6.0;
@@ -235,6 +286,89 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     private ngZone: NgZone
   ) {
     this.totalTutorialSteps = this.gameTutorialService.getStepCount();
+
+    const callbacks = {
+      onSaved: ({
+        userId,
+        rows
+      }: {
+        userId: number;
+        rows: DecorInstance[];
+      }) => {
+        if (String(userId) === localStorage.getItem('userId')) {
+          this.onLayoutSaved(userId, rows);
+        }
+      },
+      onFailed: (error: unknown) => {
+        console.error('Failed to save decor:', error);
+        this.showToast('Could not save your room. Your next change will retry.');
+      },
+      onIdle: () => {
+        setTimeout(() => {
+          if (!this.isSaverBusy()) {
+            this.isSavingRoom = false;
+          }
+        }, 800);
+      }
+    };
+
+    if (this.rootLayoutSaver) {
+      this.isSavingRoom = this.rootLayoutSaver.isBusy;
+      this.unsubscribeLayoutSaver = this.rootLayoutSaver.subscribe(callbacks);
+    } else {
+      this.fallbackLayoutSaver = new LayoutSaver(
+        ({ userId, rows }) => this.decorService.saveDecor(userId, rows),
+        callbacks.onSaved,
+        callbacks.onFailed,
+        callbacks.onIdle
+      );
+    }
+  }
+
+  private isSaverBusy(): boolean {
+    return this.rootLayoutSaver
+      ? this.rootLayoutSaver.isBusy
+      : !!this.fallbackLayoutSaver?.isBusy;
+  }
+
+  private saveRowsToQueue(userId: number, rows: DecorInstance[]): void {
+    if (this.rootLayoutSaver) {
+      this.rootLayoutSaver.save(userId, rows);
+    } else {
+      this.fallbackLayoutSaver?.save(userId, rows);
+    }
+  }
+
+  private getPendingSavedRows(userId: number): DecorInstance[] | null {
+    return this.rootLayoutSaver
+      ? this.rootLayoutSaver.latestPending(userId)
+      : (this.fallbackLayoutSaver?.latestPending(userId) ?? null);
+  }
+
+  protected onMinigameOpened(gameName: string): void {
+    this.activeMinigame = gameName;
+    this.pressedArrowKeys.clear();
+    this.currentJoystickDirection = null;
+    this.currentJoystickIntensity = 0;
+    this.cancelAnyDecorEdit();
+  }
+
+  protected onMinigameClosed(): void {
+    this.activeMinigame = null;
+    this.pressedArrowKeys.clear();
+    this.currentJoystickDirection = null;
+    this.currentJoystickIntensity = 0;
+  }
+
+  private cancelAnyDecorEdit(): void {
+    if (this.decorEditor?.isDragging) {
+      this.decorEditor.cancel();
+      this.decorPress = null;
+      this.isDraggingDecor = false;
+      this.hideDragHint();
+      this.updateToolboxPosition();
+      window.dispatchEvent(new CustomEvent('decor-drag-cancel'));
+    }
   }
 
   ngOnInit(): void {}
@@ -244,7 +378,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.unsubscribeLayoutSaver?.();
+    this.unsubscribeLayoutSaver = undefined;
     this.resetRoomLayout();
+    this.disposeDecor();
     this.stopSnapshotRoaming();
 
     if (this.game) {
@@ -277,9 +414,15 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  @HostListener('document:click', ['$event'])
-  onDocumentClick(event: MouseEvent) {
+  @HostListener('document:click')
+  onDocumentClick() {
     this.markLocalActivity();
+  }
+
+  @HostListener('window:mouseup')
+  @HostListener('window:touchend')
+  onGlobalPointerRelease(): void {
+    this.suppressPanUntilRelease = false;
   }
 
   @HostListener('window:mousedown', ['$event'])
@@ -307,12 +450,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   @HostListener('window:debug-toggled')
   onDebugToggled(): void {
     this.resetRoomLayout();
+    this.disposeDecor();
     if (this.game) {
       this.game.destroy(true);
     }
-    this.decorSprites = null;
-    this.decorToolbox = null;
-    this.selectedDecor = null;
     setTimeout(() => this.initializeGame(), 300);
   }
 
@@ -399,25 +540,35 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  public moveStep(direction: string): void {
-    if (this.isHomeViewMode || this.isFloorTransitioning) return;
+  public moveStep(direction: string, immediate = false): void {
+    if (
+      this.isHomeViewMode ||
+      this.isFloorTransitioning ||
+      this.activeMinigame
+    ) {
+      return;
+    }
     if (!this.dog || !this.scene || this.isMoving) return;
 
     this.markLocalActivity();
+    if (this.bedtime?.isBusy) {
+      this.bedtime.wake(direction);
+      return;
+    }
     if (this.arrowsVisible) {
       this.resetArrowAutoHide();
     }
 
     let targetX = this.dog.x;
     let targetY = this.dog.y;
-    
+
     let stepDist = 4.4;
     if (this.currentJoystickDirection && this.currentJoystickIntensity > 0) {
-      // Use intensity to scale speed (from ~30% speed to 100% speed)
       stepDist = 4.4 * Math.max(0.3, this.currentJoystickIntensity);
     }
     const animSuffix = this.getMovementAnimationKey(direction);
-    const animKey = this.resolvePetAnimationKey(this.dog, animSuffix) || animSuffix;
+    const animKey =
+      this.resolvePetAnimationKey(this.dog, animSuffix) || animSuffix;
 
     switch (direction) {
       case 'up':
@@ -433,47 +584,58 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         targetX += stepDist;
         break;
       case 'up-left':
-        targetX -= stepDist;
-        targetY -= stepDist;
+        targetX -= stepDist * DIAGONAL_X;
+        targetY -= stepDist * DIAGONAL_Y;
         break;
       case 'up-right':
-        targetX += stepDist;
-        targetY -= stepDist;
+        targetX += stepDist * DIAGONAL_X;
+        targetY -= stepDist * DIAGONAL_Y;
         break;
       case 'down-left':
-        targetX -= stepDist;
-        targetY += stepDist;
+        targetX -= stepDist * DIAGONAL_X;
+        targetY += stepDist * DIAGONAL_Y;
         break;
       case 'down-right':
-        targetX += stepDist;
-        targetY += stepDist;
+        targetX += stepDist * DIAGONAL_X;
+        targetY += stepDist * DIAGONAL_Y;
         break;
     }
 
-    if (this.tryClimbStairs(targetX, targetY)) {
+    const { x: fromX, y: fromY } = this.dog;
+    const fromFoot = petFoot(fromX, fromY);
+    const toFoot = petFoot(targetX, targetY);
+
+    if (this.tryClimbStairs(fromFoot, toFoot)) {
       return;
     }
 
     if (
-      this.isInsideFloor(targetX, targetY) &&
-      !this.petMovementService.isMoveBlockedByDecor(
-        this.dog.x,
-        this.dog.y,
-        targetX,
-        targetY,
-        this.dog,
-        this.decorSprites,
-        this.scene
-      ) &&
-      !this.petMovementService.isCollidingWithRemotePets(
-        targetX,
-        targetY,
-        this.remotePets
-      )
+      this.bedtime &&
+      !this.isDraggingDecor &&
+      this.decorService.isRoomLoaded() &&
+      this.bedtime.tryTuckIn(fromFoot, toFoot, immediate)
     ) {
+      this.hideArrows();
+      return;
+    }
+
+    const step = slideStep(fromFoot, toFoot, (start, end) => {
+      const { x, y } = petAtFoot(end);
+      return (
+        this.isInsideFloor(x, y) &&
+        !this.decorLayer?.isBlocked(start, end) &&
+        !this.petMovementService.isCollidingWithRemotePets(
+          x,
+          y,
+          this.remotePets
+        )
+      );
+    });
+
+    if (step) {
+      ({ x: targetX, y: targetY } = petAtFoot(step));
       this.isMoving = true;
 
-      // Only play animation if not already playing it
       if (
         !this.dog.anims.isPlaying ||
         this.dog.anims.currentAnim?.key !== animKey
@@ -504,8 +666,13 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public handleJoystickUpdate(event: JoystickEvent): void {
+    if (this.activeMinigame) return;
+    const justPushed = !this.currentJoystickDirection && !!event.direction;
     this.currentJoystickDirection = event.direction;
     this.currentJoystickIntensity = event.intensity;
+    if (justPushed && this.bedtime?.isAsleep) {
+      this.moveStep(event.direction!);
+    }
   }
 
   private movePetToPoint(targetX: number, targetY: number): void {
@@ -612,7 +779,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return { x: startX, y: startY };
     }
 
-    // Sample the path to avoid tunneling through decor when the touch target is far away.
     const sampleStep = 2;
     let lastSafeX = startX;
     let lastSafeY = startY;
@@ -628,13 +794,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
       const blocked =
         !this.isInsideFloor(sampleX, sampleY) ||
-        this.petMovementService.isCollidingWithDecor(
-          sampleX,
-          sampleY,
-          this.dog,
-          this.decorSprites,
-          this.scene
-        ) ||
+        this.isBlockedByDecor(lastSafeX, lastSafeY, sampleX, sampleY) ||
         this.petMovementService.isCollidingWithRemotePets(
           sampleX,
           sampleY,
@@ -725,43 +885,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public onInputBlur(): void {
-    // Focus lost from chat input
     const scene = this.game?.scene?.scenes[0];
     if (scene?.input.keyboard) {
       scene.input.keyboard.enabled = true;
     }
-  }
-
-
-  public onDragOver(event: DragEvent): void {
-    event.preventDefault();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'copy';
-    }
-
-    if (this.html5DragItem) {
-      this.updateDragGhost(this.html5DragItem, event.clientX, event.clientY);
-    }
-  }
-
-  public onDrop(event: DragEvent): void {
-    event.preventDefault();
-    if (this.touchDragGhost) {
-      this.touchDragGhost.setVisible(false);
-    }
-
-    // Clear the Angular-side ghost immediately on drop
-    this.touchDraggingItemSelf = null;
-    this.touchGhostX = 0;
-    this.touchGhostY = 0;
-    this.touchGhostCanDrop = false;
-    this.touchGhostIsValid = true;
-
-    const data = event.dataTransfer?.getData('decorItem');
-    if (!data || !this.scene) return;
-
-    const item: DecorItem = JSON.parse(data);
-    this.placeDecorAtClientPosition(item, event.clientX, event.clientY);
   }
 
   public nextTutorialStep(): void {
@@ -790,236 +917,176 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     );
   }
 
-  @HostListener('window:decor-html5-drag-start', ['$event'])
-  public onHtml5DragStart(event: Event): void {
-    const customEvent = event as CustomEvent<{ item: DecorItem }>;
-    this.html5DragItem = customEvent.detail.item;
-  }
-
-  @HostListener('window:decor-html5-drag-end')
-  public onHtml5DragEnd(): void {
-    this.html5DragItem = null;
-    if (this.touchDragGhost) {
-      this.touchDragGhost.setVisible(false);
-    }
-
-    // Clear the Angular-side ghost so "Drop in room" hint disappears
-    this.touchDraggingItemSelf = null;
-    this.touchGhostX = 0;
-    this.touchGhostY = 0;
-    this.touchGhostCanDrop = false;
-    this.touchGhostIsValid = true;
-  }
-
   @HostListener('window:decor-drag-move', ['$event'])
   public onDecorDragMove(event: Event): void {
-    const customEvent = event as CustomEvent<{
-      item?: DecorItem;
-      clientX?: number;
-      clientY?: number;
-    }>;
+    if (this.activeMinigame || this.isFloorTransitioning) return;
+    const { item, clientX, clientY } = this.dragDetail(event);
+    if (!item || clientX === undefined || clientY === undefined) return;
+    if (!this.decorEditor || !this.decorLayer || this.isVisiting) return;
+    if (!this.decorService.isRoomLoaded()) return;
 
-    const item = customEvent.detail?.item;
-    const clientX = customEvent.detail?.clientX;
-    const clientY = customEvent.detail?.clientY;
-
-    this.updateDragGhost(item, clientX, clientY);
-  }
-
-  private updateDragGhost(item?: DecorItem | null, clientX?: number, clientY?: number): void {
-    if (!item || clientX === undefined || clientY === undefined || !this.scene || !this.decorSprites) {
-      return;
+    if (!this.decorEditor.isDragging) {
+      this.deselectDecor();
+      const full =
+        !this.decorManagerService.canAddMoreDecor(item, this.decorLayer.all) ||
+        (item.id === FLOOR2_STAIRS_ID && this.isFloor2SetupPending);
+      this.decorEditor.startNew(item, full);
     }
 
-    const container = document.getElementById('game-container');
-    if (!container) return;
-
-    if (!this.touchDragGhost) {
-      this.touchDragGhost = this.scene.physics.add.sprite(-1000, -1000, '');
-    }
-
-    const rect = container.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-
-    const gameX = (x / container.offsetWidth) * (this.scene.game.config.width as number);
-    const gameY = (y / container.offsetHeight) * (this.scene.game.config.height as number);
-
-    const worldPoint = this.scene.cameras.main.getWorldPoint(gameX, gameY);
-
-    const isInside = this.isInsideFloor(worldPoint.x, worldPoint.y);
-    const limitReached = !this.decorManagerService.canAddMoreDecor(item, this.decorSprites);
-
-    // We must apply the texture and bounds BEFORE checking overlap!
-    this.decorManagerService.updateDecorPreview(
-      this.scene,
-      this.touchDragGhost,
-      item,
-      worldPoint.x,
-      worldPoint.y,
-      'SE',
-      true // Assume valid for now so it gets textured properly
-    );
-
-    // Force physics body sync with the NEW bounds from updateDecorPreview
-    const body = this.touchDragGhost.body as Phaser.Physics.Arcade.Body | null;
-    if (body) {
-      body.updateFromGameObject();
-    }
-
-    let isOverlapping = false;
-    if (isInside && !limitReached) {
-      isOverlapping = this.isPlacementBlocked(this.touchDragGhost);
-    }
-    
-    const isValid = isInside && !limitReached && !isOverlapping;
-    this.touchGhostIsValid = isValid;
-    this.touchDraggingItemSelf = item;
+    const point = this.clientToWorld(clientX, clientY);
+    const valid = this.decorEditor.moveTo(point);
+    this.touchGhostIsValid = valid;
+    this.touchDraggingItemSelf = point ? item : null;
     this.touchGhostX = clientX;
     this.touchGhostY = clientY;
-    this.touchGhostCanDrop = true; // Drag move only happens when dragging in space
-
-    if (!isValid) {
-      this.touchDragGhost.setTint(0xff0000);
-    } else {
-      this.touchDragGhost.clearTint();
-    }
-    
-    // Dispatch an event so the Angular UI can show a red cross on mobile
-    window.dispatchEvent(new CustomEvent('decor-drag-validation', { detail: { isValid } }));
+    this.touchGhostCanDrop = !!point;
   }
 
-  @HostListener('window:decor-drag-end', ['$event'])
-  public onDecorDragEnd(event: Event): void {
-    this.touchDraggingItemSelf = null;
-    this.touchGhostX = 0;
-    this.touchGhostY = 0;
-    this.touchGhostCanDrop = false;
-    this.touchGhostIsValid = true;
-    if (this.touchDragGhost) {
-      this.touchDragGhost.setVisible(false);
-    }
+  /** Also fires for cancelled drags (touchcancel, Esc, window blur). */
+  @HostListener('window:decor-drag-end')
+  public onDecorDragEnd(): void {
+    if (this.decorEditor?.isMoving) return;
+    this.decorEditor?.cancel();
+    this.hideDragHint();
   }
 
   @HostListener('window:decor-touch-drop', ['$event'])
   public onTouchDrop(event: Event): void {
-    if (this.touchDragGhost) {
-      this.touchDragGhost.setVisible(false);
-    }
-
-    // Always clear touch drag state on drop to prevent ghost from lingering
-    this.touchDraggingItemSelf = null;
-    this.touchGhostX = 0;
-    this.touchGhostY = 0;
-    this.touchGhostCanDrop = false;
-    this.touchGhostIsValid = true;
-
-    const customEvent = event as CustomEvent<{
-      item?: DecorItem;
-      clientX?: number;
-      clientY?: number;
-    }>;
-
-    const item = customEvent.detail?.item;
-    const clientX = customEvent.detail?.clientX;
-    const clientY = customEvent.detail?.clientY;
-
-    if (!item || clientX === undefined || clientY === undefined) {
-      return;
-    }
-
-    this.placeDecorAtClientPosition(item, clientX, clientY);
-  }
-
-  private placeDecorAtClientPosition(
-    item: DecorItem,
-    clientX: number,
-    clientY: number
-  ): void {
-    if (!this.scene) {
-      return;
-    }
+    if (this.activeMinigame || this.isFloorTransitioning) return;
+    const { item, clientX, clientY } = this.dragDetail(event);
+    if (!item || clientX === undefined || clientY === undefined) return;
 
     if (!this.decorService.isRoomLoaded()) {
       this.showToast('Your room is still loading. Please wait a moment.');
       return;
     }
+    if (!this.decorEditor || !this.decorLayer) return;
 
-    const container = document.getElementById('game-container');
-    if (!container) {
-      return;
-    }
+    // Snap to exactly where it was released, which may be past the last move event.
+    this.onDecorDragMove(event);
+    const dropped = this.decorEditor.drop();
+    this.hideDragHint();
+    if (!dropped?.resolved) return;
 
-    const rect = container.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-
-    const gameX =
-      (x / container.offsetWidth) * (this.scene.game.config.width as number);
-    const gameY =
-      (y / container.offsetHeight) * (this.scene.game.config.height as number);
-
-    const worldPoint = this.scene.cameras.main.getWorldPoint(gameX, gameY);
-
-    if (!this.isInsideFloor(worldPoint.x, worldPoint.y)) {
-      if (this.scene) {
-        this.scene.input.activePointer.isDown = false;
-        this.scene.input.activePointer.buttons = 0;
-        this.scene.input.resetPointers();
-      }
-      return;
-    }
-
-    let isOverlapping = false;
-    if (this.decorSprites && this.touchDragGhost) {
-      this.touchDragGhost.setPosition(worldPoint.x, worldPoint.y);
-      this.touchDragGhost.setData('item', item);
-      this.touchDragGhost.setData('rotation', 'SE');
-      const body = this.touchDragGhost.body as Phaser.Physics.Arcade.Body | null;
-      if (body) {
-        body.updateFromGameObject();
-      }
-      isOverlapping = this.isPlacementBlocked(this.touchDragGhost);
-    }
-
-    if (isOverlapping) {
-      if (this.scene) {
-        this.scene.input.resetPointers();
-      }
-      return;
-    }
-
-    if (!this.decorManagerService.canAddMoreDecor(item, this.decorSprites)) {
+    if (
+      !this.decorManagerService.canAddMoreDecor(item, this.decorLayer.all) ||
+      (item.id === FLOOR2_STAIRS_ID && this.isFloor2SetupPending)
+    ) {
       const limit = this.decorManagerService.getLimitForItem(item);
       this.showToast(
         item.category === 'wall'
           ? `Max ${limit} wall items allowed!`
           : `Max ${limit} ${item.name} allowed!`
       );
-      if (this.scene) {
-        this.scene.input.resetPointers();
-      }
       return;
     }
 
+    const { placement, valid } = dropped.resolved;
+    if (!valid) return;
+
     if (item.id === FLOOR2_STAIRS_ID) {
-      this.promptFloor2Room(item, worldPoint.x, worldPoint.y);
-    } else {
-      this.addDecor(item, worldPoint.x, worldPoint.y, 'SE', () =>
-        this.queuePlacementSave()
-      );
+      if (this.currentFloor !== 1) return;
+      this.promptFloor2Room(item, placement);
+      return;
     }
 
-    if (this.scene) {
-      this.scene.input.activePointer.isDown = false;
-      this.scene.input.activePointer.buttons = 0;
-      this.scene.input.resetPointers();
+    this.addDecor(item, placement);
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  public onDecorKey(event: KeyboardEvent): void {
+    if (
+      this.activeMinigame ||
+      this.isFloorTransitioning ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      this.isVisiting
+    ) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest?.('input, textarea, select, [contenteditable="true"]')
+    ) {
+      return;
+    }
+    const editor = this.decorEditor;
+    if (!editor) return;
+
+    if (event.key === 'Escape') {
+      if (editor.isMoving) {
+        this.suppressPanUntilRelease = true;
+        this.cancelDecorMove();
+      } else if (editor.isDragging) {
+        editor.cancel();
+        this.decorPress = null;
+        this.isDraggingDecor = false;
+        this.hideDragHint();
+        window.dispatchEvent(new CustomEvent('decor-drag-cancel'));
+      } else {
+        this.deselectDecor();
+      }
+    } else if ((event.key === 'r' || event.key === 'R') && !event.repeat) {
+      if (editor.isDragging) this.touchGhostIsValid = editor.rotateDrag();
+      else if (editor.selected) this.toggleRotation();
     }
   }
 
-  private promptFloor2Room(item: DecorItem, x: number, y: number): void {
+  private dragDetail(event: Event): {
+    item?: DecorItem;
+    clientX?: number;
+    clientY?: number;
+  } {
+    return (event as CustomEvent).detail ?? {};
+  }
+
+  private hideDragHint(): void {
+    this.touchDraggingItemSelf = null;
+    this.touchGhostX = 0;
+    this.touchGhostY = 0;
+    this.touchGhostCanDrop = false;
+    this.touchGhostIsValid = true;
+  }
+
+  /** A screen point in world coordinates, or null when it isn't over the game. */
+  private clientToWorld(
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number } | null {
+    if (!this.scene) return null;
+    if (
+      !document.elementFromPoint(clientX, clientY)?.closest('#game-container')
+    ) {
+      return null;
+    }
+    const canvas = this.scene.game.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const camera = this.scene.cameras.main;
+    const world = camera.getWorldPoint(
+      ((clientX - rect.left) / rect.width) * canvas.width,
+      ((clientY - rect.top) / rect.height) * canvas.height
+    );
+    return { x: world.x, y: world.y };
+  }
+
+  /** Accepts a grid `Placement` (or legacy `(x, y)` coordinates in unit tests). */
+  private promptFloor2Room(
+    item: DecorItem,
+    placementOrX: Placement | number,
+    maybeY?: number
+  ): void {
     if (this.isFloor2SetupPending) return;
     this.isFloor2SetupPending = true;
+
+    const placement: Placement =
+      typeof placementOrX === 'number'
+        ? {
+            decorId: item.id,
+            rotation: 'SE',
+            ...snap(item.id, 'SE', toGrid(placementOrX, maybeY ?? 1000))
+          }
+        : placementOrX;
 
     this.ngZone.run(() => {
       this.dialog
@@ -1030,7 +1097,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         .afterClosed()
         .subscribe((roomKey?: RoomKey) => {
           if (roomKey) {
-            void this.placeStairs(item, x, y, roomKey);
+            void this.placeStairs(item, placement, roomKey);
           } else {
             this.isFloor2SetupPending = false;
           }
@@ -1040,8 +1107,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   private async placeStairs(
     item: DecorItem,
-    x: number,
-    y: number,
+    placement: Placement,
     roomKey: RoomKey
   ): Promise<void> {
     const scene = this.scene;
@@ -1069,10 +1135,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.addDecor(item, x, y, 'SE', () => {
-      this.isFloor2SetupPending = false;
-      this.queuePlacementSave();
-    });
+    this.isFloor2SetupPending = false;
+    this.addDecor(item, placement);
   }
 
   private getRoomKeyForFloor(floor: number): RoomKey {
@@ -1081,8 +1145,29 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       : this.selectedRoomKey;
   }
 
-  private getPetFootY(y: number): number {
-    return y + this.dog.displayHeight * this.spriteFootOffsetFactor;
+  private findStairsPlacement(): Placement | null {
+    if (this.decorLayer) {
+      const activeStairs = this.decorLayer.all.find(
+        entry => entry.item.id === FLOOR2_STAIRS_ID
+      );
+      if (activeStairs) return activeStairs.placement;
+    }
+    return (
+      this.floorLayouts[1].placements.find(
+        p => p.decorId === FLOOR2_STAIRS_ID
+      ) ?? null
+    );
+  }
+
+  private hasDecorAboveGroundFloor(): boolean {
+    if (this.currentFloor === 2 && this.decorLayer) {
+      return this.decorLayer.all.some(
+        entry => entry.item.id !== FLOOR2_STAIRS_ID && !entry.stairwell
+      );
+    }
+    return this.floorLayouts[2].placements.some(
+      p => p.decorId !== FLOOR2_STAIRS_ID
+    );
   }
 
   private updateStairsArmed(): void {
@@ -1090,42 +1175,38 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    const stairs = this.decorManagerService.findStairs(this.decorSprites);
-    // Stairs that were just placed or moved next to the pet shouldn't fire.
+    const stairs = this.findStairsPlacement();
     if (!stairs || this.isDraggingDecor) {
       this.isStairsArmed = false;
       return;
     }
 
     if (
-      !this.decorManagerService.isInStairsEntry(
+      !isNearStairsEntry(
         stairs,
-        this.dog.x,
-        this.getPetFootY(this.dog.y),
-        STAIRS_REARM_MARGIN
+        this.currentFloor,
+        petFoot(this.dog.x, this.dog.y),
+        STAIRS_REARM_CELLS
       )
     ) {
       this.isStairsArmed = true;
     }
   }
 
-  // Returns true when the move was into the stairs, so the pet shouldn't walk any further.
-  private tryClimbStairs(targetX: number, targetY: number): boolean {
-    const stairs = this.decorManagerService.findStairs(this.decorSprites);
+  private tryClimbStairs(
+    fromFoot: { u: number; v: number },
+    toFoot: { u: number; v: number }
+  ): boolean {
+    const stairs = this.findStairsPlacement();
+    if (!stairs || !this.decorLayer) return false;
+
+    const placements = this.decorLayer.all.map(entry => entry.placement);
     if (
-      !stairs ||
-      !this.decorManagerService.isClimbingStairs(
-        stairs,
-        targetX,
-        this.getPetFootY(targetY),
-        targetX - this.dog.x,
-        targetY - this.dog.y
-      )
+      !stairsWalkedInto(stairs, this.currentFloor, placements, fromFoot, toFoot)
     ) {
       return false;
     }
 
-    // Still at the foot after arriving, so wait for the pet to step away first.
     if (!this.isStairsArmed) {
       return false;
     }
@@ -1134,7 +1215,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     return true;
   }
 
-  private async changeFloor(floor: number): Promise<void> {
+  private async changeFloor(floor: 1 | 2): Promise<void> {
     const scene = this.scene;
     if (!scene || this.isFloorTransitioning) return;
 
@@ -1143,7 +1224,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     try {
       if (floor === 2 && !this.floor2RoomKey) {
-        // The owner may have added Floor 2 during this visit.
         await this.loadRoomOwnerSelectionContext();
         if (!this.floor2RoomKey) {
           throw new Error('Floor 2 has no room');
@@ -1169,10 +1249,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     const camera = scene.cameras.main;
     camera.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-      const nextFloor = this.isGroundFloorForced ? 1 : floor;
+      const nextFloor: 1 | 2 = this.isGroundFloorForced ? 1 : floor;
       this.isGroundFloorForced = false;
-      this.movePetToStairsArrival(nextFloor);
       this.applyFloor(nextFloor);
+      this.movePetToStairsArrival(nextFloor);
       camera.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () =>
         this.finishFloorTransition()
       );
@@ -1197,68 +1277,39 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  private movePetToStairsArrival(floor: number): void {
-    const stairs = this.decorManagerService.findStairs(this.decorSprites);
+  private movePetToStairsArrival(floor: 1 | 2): void {
+    const stairs = this.findStairsPlacement();
     if (!stairs || !this.dog || !this.scene) return;
 
-    const arrival = this.decorManagerService.getStairsArrival(stairs, floor);
-    const y = arrival.y - this.getPetFootY(0);
-    // Stairs placed before the walkway rule could have an end outside the room.
-    if (!this.isInsideFloor(arrival.x, y)) return;
+    const arrivalSpot = stairsEntryPoint(stairs, floor);
+    const { x, y } = petAtFoot(arrivalSpot);
+    if (!this.isInsideFloor(x, y)) return;
 
     this.cancelCurrentMovement();
-    this.dog.setPosition(arrival.x, y);
+    this.dog.setPosition(x, y);
     this.syncPetShadow(this.dog);
     const idleAnim = this.resolvePetAnimationKey(this.dog, 'idle') || 'idle';
     this.dog.play(idleAnim);
-    this.scene.cameras.main.centerOn(arrival.x, y);
+    this.scene.cameras.main.centerOn(x, y);
   }
 
-  // Both ends of the stairs have to be in the room, as the pet arrives at them.
-  private areStairsEndsInsideFloor(
-    stairs: Phaser.GameObjects.Sprite
-  ): boolean {
-    return [1, 2].every(floor => {
-      const arrival = this.decorManagerService.getStairsArrival(stairs, floor);
-      return this.isInsideFloor(arrival.x, arrival.y - this.getPetFootY(0));
-    });
-  }
-
-  private isPlacementBlocked(sprite: Phaser.Physics.Arcade.Sprite): boolean {
-    if (!this.decorSprites) return false;
-
-    return (
-      this.decorManagerService.checkDecorOverlap(sprite, this.decorSprites) ||
-      (this.decorManagerService.isStairs(sprite) &&
-        !this.areStairsEndsInsideFloor(sprite))
-    );
-  }
-
-  private applyFloor(floor: number): void {
+  private applyFloor(floor: 1 | 2): void {
     if (!this.scene) return;
+
+    // Persist any edits on the current floor in memory before swapping the active layer.
+    this.syncActiveLayerToFloorLayouts();
 
     this.currentFloor = floor;
     this.decorService.currentFloor.set(floor);
     this.gameScene.setRoomTexture(this.scene, this.getRoomKeyForFloor(floor));
 
-    this.decorSprites
-      ?.getChildren()
-      .forEach(child => this.decorManagerService.applyFloorVisibility(child));
-    this.decorManagerService.refreshDecorCounts(this.decorSprites);
+    this.renderFloorIntoLayer(floor);
+
     this.remotePets.forEach((_, userId) =>
       this.applyRemotePetVisibility(userId)
     );
 
-    const userId = localStorage.getItem('userId');
-    if (this.activeRoomId && userId && this.dog) {
-      this.roomMultiplayer.syncPetPosition(
-        this.activeRoomId,
-        this.dog.x,
-        this.dog.y,
-        userId,
-        floor
-      );
-    }
+    this.broadcastPetPosition();
     if (!this.isVisiting) {
       this.saveUserSettings();
     }
@@ -1505,7 +1556,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         this.decorService.userLevel.set(this.currentPlayerLevel);
 
         this.playerLevelService.startRealtimeLevelTracking(myId, {
-          onLeveledUp: (newLevel, totalExp) => {
+          onLeveledUp: (_newLevel, totalExp) => {
             this.currentPlayerLevel =
               this.playerLevelService.calculateLevelFromExpPublic(totalExp);
             this.currentPlayerExp = totalExp;
@@ -1544,7 +1595,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const isViewModeRoute = urlWithoutQuery.endsWith('/game/viewMode');
     const isVisitModeRoute = urlWithoutQuery.endsWith('/game/visitMode');
 
-    // Backward compatibility for legacy deep links.
     if (!isViewModeRoute && !isVisitModeRoute) {
       const legacyIsViewMode = this.route.snapshot.url.some(
         segment => segment.path === 'view'
@@ -1654,15 +1704,13 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.remotePets.clear();
     this.chatBubbles = [];
 
+    this.disposeDecor();
     if (this.game) {
       this.game.destroy(true);
     }
 
     this.scene = null;
     this.dog = null;
-    this.decorSprites = null;
-    this.selectedDecor = null;
-    this.decorToolbox = null;
     this.kickToolbox = null;
     this.arrowGroup = null;
     this.arrowsVisible = false;
@@ -1683,8 +1731,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     let petFetchFailed = false;
 
     if (!pet.petId) {
-      const id = localStorage.getItem('id');
-      const userId = localStorage.getItem('userId');
       const identifier =
         localStorage.getItem('id') || localStorage.getItem('userId');
       if (identifier) {
@@ -1786,10 +1832,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private initializeGame(): void {
-    const container = document.getElementById('game-container');
-    const width = container?.offsetWidth || window.innerWidth;
-    const height = container?.offsetHeight || window.innerHeight;
-
     this.game = new Phaser.Game(
       this.gameScene.createGameConfig('game-container', {
         preload: scene => this.preload(scene),
@@ -1811,6 +1853,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   private create(scene: Phaser.Scene): void {
     this.scene = scene;
+    this.disposeDecor();
+
     // Visitors always arrive on the ground floor.
     this.currentFloor =
       !this.roomOwnerId && this.settings?.lastFloor === 2 && this.floor2RoomKey
@@ -1822,6 +1866,14 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.isFloor2SetupPending = false;
     this.isStairsArmed = false;
     this.remotePetFloors.clear();
+
+    this.decorLayer = new DecorLayer(scene, () =>
+      this.showToast('Some decor images failed to load. Retrying...')
+    );
+    this.decorLayer.setOccupancyContext(except =>
+      this.buildOccupancyOptions(except)
+    );
+    this.decorEditor = new DecorEditor(scene, this.decorLayer);
 
     const center = this.gameScene.getWorldCenter();
     const startX = this.settings?.lastPetX || center.x;
@@ -1849,6 +1901,16 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       this.selectedPetAssetKey,
       this.getRoomKeyForFloor(this.currentFloor),
       () => {
+        if (this.scene === scene && this.decorLayer) {
+          this.bedtime = new Bedtime(scene, this.decorLayer, this.dog, {
+            pets: () => this.petsWhoCanSleep(),
+            moved: () => this.onBedtimeMove(),
+            tuckedIn: () => this.onTuckedIn(),
+            bedFull: () => this.showToast('That bed is taken.'),
+            trapped: () => this.showToast('No room to get out of bed.')
+          });
+        }
+
         if (this.isHomeViewMode) {
           this.dog?.setVisible(false);
           const localShadow = (this.dog as any)?.shadow as
@@ -1884,7 +1946,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.gameScene.setupCameraPanning(
       scene,
       () => this.saveUserSettings(),
-      () => !this.isDraggingDecor
+      () => !this.isDraggingDecor && !this.suppressPanUntilRelease
     );
     this.gameScene.setupMouseWheelZoom(scene, dir => {
       if (dir === 'in') this.zoomIn();
@@ -1898,22 +1960,54 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.cursors = keyboardSetup.cursors;
     this.pressedArrowKeys = keyboardSetup.keys;
 
-    scene.input.on(
-      'pointerdown',
-      (pointer: Phaser.Input.Pointer, gameObjects: any[]) => {
-        if (gameObjects.length === 0) {
-          this.deselectDecor();
+    // Click-to-move is disabled globally as requested.
+    // The pet only moves via Joystick, Keyboard, or Pet Arrows.
+    this.setupDecorInput(scene);
+  }
 
-          // Click-to-move is disabled globally as requested.
-          // The pet only moves via Joystick, Keyboard, or Pet Arrows.
+  private buildOccupancyOptions(except?: PlacedDecor): OccupancyOptions {
+    const activeFloor = this.currentFloor;
+    const otherFloor: 1 | 2 = activeFloor === 1 ? 2 : 1;
+    const stairs =
+      except?.item.id === FLOOR2_STAIRS_ID ? null : this.findStairsPlacement();
+    const reservedKeys = stairs
+      ? stairsWalkwayClaims(stairs, activeFloor)
+      : [];
+
+    return {
+      reservedKeys,
+      extraRule: (candidate: Placement) => {
+        if (candidate.decorId !== FLOOR2_STAIRS_ID) return true;
+        if (!stairsEndsFitInRoom(candidate)) return false;
+
+        // Current floor's non-stairs items must not sit inside the stairs' entry walkway.
+        const currentNonStairs = (this.decorLayer?.all ?? [])
+          .filter(
+            entry => entry !== except && entry.item.id !== FLOOR2_STAIRS_ID
+          )
+          .map(entry => entry.placement);
+        const currentOcc = new Occupancy(currentNonStairs);
+        if (
+          !currentOcc.areKeysClear(stairsWalkwayClaims(candidate, activeFloor))
+        ) {
+          return false;
         }
+
+        // The other floor must also be clear at both the stairs footprint and its entry walkway.
+        const otherPlacements = this.floorLayouts[otherFloor].placements.filter(
+          p => p.decorId !== FLOOR2_STAIRS_ID
+        );
+        const otherOcc = new Occupancy(otherPlacements);
+        return (
+          otherOcc.canPlace(candidate) &&
+          otherOcc.areKeysClear(stairsWalkwayClaims(candidate, otherFloor))
+        );
       }
-    );
+    };
   }
 
   private setupArrows(scene: Phaser.Scene): void {
     if (this.isHomeViewMode) return;
-
     if (!this.dog) return;
 
     if (!this.arrowGroup && this.scene) {
@@ -1998,12 +2092,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (step.target === 'decor' && !this.isVisiting) {
       this.sidePanels?.openPanel('decor');
     }
-    
+
     if (step.target === 'friends') {
       this.sidePanels?.openPanel('neighborhood');
     }
 
-    // Re-measure immediately and after panel animations for accurate responsive highlights.
     this.updateTutorialSpotStyles();
     window.setTimeout(() => this.updateTutorialSpotStyles(), 80);
     window.setTimeout(() => this.updateTutorialSpotStyles(), 260);
@@ -2067,7 +2160,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     container.setScale(1);
     container.setDepth(15);
 
-    const hitArea = new Phaser.Geom.Circle(0, 0, 18);
+    // Small enough that furniture next to the pet can still be picked.
+    const hitArea = new Phaser.Geom.Circle(0, 0, 11);
     container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
     container.setInteractive({ useHandCursor: true });
 
@@ -2096,13 +2190,13 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         ease: 'Cubic.Out'
       });
     });
-    container.on('pointerdown', () => this.moveStep(direction));
+    container.on('pointerdown', () => this.moveStep(direction, true));
 
     return container;
   }
 
   private onArrowHoverStart(scene: Phaser.Scene): void {
-    if (this.isHomeViewMode) {
+    if (this.isHomeViewMode || this.bedtime?.isBusy) {
       return;
     }
 
@@ -2113,13 +2207,12 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   private onArrowHoverEnd(): void {
     const scene = this.scene as any;
-    if (scene && scene._isTouchingPet) {
+    if (scene && scene._isTouchingPet && !this.isDraggingDecor) {
       const dx = scene.input.activePointer.x - scene._petTouchStartX;
       const dy = scene.input.activePointer.y - scene._petTouchStartY;
       const distance = Math.sqrt(dx * dx + dy * dy);
 
       if (distance > 30) {
-        // Swipe detected!
         let direction = '';
         const angle = Math.atan2(dy, dx) * (180 / Math.PI);
 
@@ -2129,13 +2222,13 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         else direction = 'up';
 
         if (direction) {
-          this.moveStep(direction);
+          this.moveStep(direction, true);
         }
       }
     }
 
     this.arrowHoverSources = Math.max(0, this.arrowHoverSources - 1);
-    
+
     if (this.arrowHoverSources === 0) {
       this.scheduleArrowHide();
     } else {
@@ -2189,259 +2282,267 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  private addDecor(
-    item: DecorItem,
-    x: number,
-    y: number,
-    initialRotation: string = 'SE',
-    onAdded?: () => void,
-    floor: number = this.currentFloor
-  ): void {
-    if (!this.scene) return;
-
-    this.decorManagerService.addDecorToGame(
-      this.scene,
-      item,
-      x,
-      y,
-      initialRotation,
-      sprite => {
-        if (!this.decorSprites) {
-          this.decorSprites = this.scene!.physics.add.group();
-          this.scene!.physics.add.collider(
-            this.decorSprites,
-            this.decorSprites,
-            undefined,
-            (a, b) => {
-              const sa = a as Phaser.Physics.Arcade.Sprite;
-              const sb = b as Phaser.Physics.Arcade.Sprite;
-
-              return false;
-            },
-            this
-          );
-          if (this.dog) {
-            this.scene!.physics.add.collider(
-              this.dog,
-              this.decorSprites,
-              undefined,
-              (dogBody, decorBody) => {
-                const pet = dogBody as Phaser.Physics.Arcade.Sprite;
-                const decor = decorBody as Phaser.Physics.Arcade.Sprite;
-
-                // The stairs are handled when the pet moves, as they depend on its direction.
-                if (this.decorManagerService.isStairs(decor)) {
-                  return false;
-                }
-
-                // If pet is visually behind decor, let it pass without physics pushback.
-                return pet.depth >= decor.depth;
-              },
-              this
-            );
-          }
-        }
-
-        sprite.setData('floor', item.id === FLOOR2_STAIRS_ID ? 1 : floor);
-        this.decorManagerService.addDecorToGroup(sprite, this.decorSprites!);
-        // Adding to a physics group re-enables the body, so this has to come after.
-        this.decorManagerService.applyFloorVisibility(sprite);
-        this.setupDecorInteractions(sprite);
-        this.decorManagerService.refreshDecorCounts(this.decorSprites);
-        if (onAdded) {
-          onAdded();
-        }
-      }
-    );
+  private addDecor(item: DecorItem, placement: Placement): void {
+    if (!this.decorLayer) return;
+    this.decorLayer.add(item, placement, false);
+    this.syncActiveLayerToFloorLayouts();
+    this.decorManagerService.refreshDecorCounts(this.decorLayer.all);
+    this.queuePlacementSave();
   }
 
-  private setupDecorInteractions(sprite: Phaser.Physics.Arcade.Sprite): void {
-    if (this.isVisiting) return;
-    if (!this.scene) return;
-
-    sprite.setInteractive({ useHandCursor: true });
-    this.scene.input.setDraggable(sprite, false);
-
-    sprite.on('pointerup', (pointer: Phaser.Input.Pointer) => {
-      if (pointer.rightButtonDown()) return;
-      this.selectDecor(sprite);
-    });
-
-    sprite.on('dragstart', () => {
-      this.isDraggingDecor = true;
-      this.selectDecor(sprite);
-      sprite.setData('origX', sprite.x);
-      sprite.setData('origY', sprite.y);
-      sprite.setAlpha(0.6);
-      sprite.setImmovable(false);
-    });
-
-    sprite.on(
-      'drag',
-      (pointer: Phaser.Input.Pointer, dragX: number, dragY: number) => {
-        if (this.isInsideFloor(dragX, dragY)) {
-          sprite.setPosition(dragX, dragY);
-          
-          const body = sprite.body as Phaser.Physics.Arcade.Body | null;
-          if (body) {
-            body.updateFromGameObject();
-          }
-
-          const isOverlapping = this.isPlacementBlocked(sprite);
-          if (isOverlapping) {
-            sprite.setTint(0xff0000);
-          } else {
-            sprite.clearTint();
-          }
-
-          this.decorManagerService.refreshSelectionFeedback(
-            sprite,
-            this.scene!
-          );
-          this.updateToolboxPosition();
+  private setupDecorInput(scene: Phaser.Scene): void {
+    if (this.isVisiting) {
+      let pressed: { x: number; y: number } | null = null;
+      scene.input.on(
+        'pointerdown',
+        (pointer: Phaser.Input.Pointer, over: any[]) => {
+          if (over.length === 0) this.hideKickToolbox();
+          pressed = { x: pointer.x, y: pointer.y };
         }
+      );
+      scene.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+        const tapped =
+          pressed &&
+          Math.hypot(pointer.x - pressed.x, pointer.y - pressed.y) < TAP_SLOP;
+        pressed = null;
+        if (tapped) this.wakeIfHeadTapped(pointer);
+      });
+      return;
+    }
+
+    scene.input.on(
+      'pointerdown',
+      (pointer: Phaser.Input.Pointer, over: any[]) => {
+        this.decorPress = null;
+        this.suppressPanUntilRelease = false;
+        const editor = this.decorEditor;
+        if (
+          !editor ||
+          !this.decorLayer ||
+          this.isFloorTransitioning ||
+          this.activeMinigame
+        ) {
+          return;
+        }
+        if (this.hasMultipleActiveTouchPointers(scene)) {
+          this.cancelDecorMove();
+          return;
+        }
+        if (pointer.rightButtonDown()) return;
+        // Anything else interactive (toolbox, arrows, visitors) keeps its clicks.
+        if (over.some(object => !object.isHoverZone)) return;
+
+        const at = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        const hit = this.decorLayer.pick(at.x, at.y);
+        const grabbed =
+          !!hit &&
+          hit === editor.selected &&
+          this.decorService.isRoomLoaded();
+        this.decorPress = {
+          x: pointer.x,
+          y: pointer.y,
+          hit,
+          grabbed,
+          moved: false
+        };
+        this.isDraggingDecor = grabbed;
       }
     );
 
-    sprite.on('dragend', () => {
+    scene.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      const press = this.decorPress;
+      if (!press || !pointer.isDown || !this.decorEditor) return;
+      if (!press.moved) {
+        if (
+          Math.hypot(pointer.x - press.x, pointer.y - press.y) < TAP_SLOP
+        ) {
+          return;
+        }
+        press.moved = true;
+        if (press.grabbed && press.hit) {
+          const from = scene.cameras.main.getWorldPoint(press.x, press.y);
+          this.decorEditor.startMove(press.hit, from.x, from.y);
+          this.decorToolbox?.setVisible(false);
+        }
+      }
+      if (this.decorEditor.isMoving) {
+        const at = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        this.decorEditor.moveTo({ x: at.x, y: at.y });
+      }
+    });
+
+    scene.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+      this.suppressPanUntilRelease = false;
+      const press = this.decorPress;
+      this.decorPress = null;
       this.isDraggingDecor = false;
-      sprite.clearTint();
-      sprite.setAlpha(1.0);
-      sprite.setImmovable(true);
+      if (!press || !this.decorEditor) return;
 
-      const body = sprite.body as Phaser.Physics.Arcade.Body | null;
-      if (body) {
-        body.updateFromGameObject();
+      if (this.decorEditor.isMoving) {
+        this.finishDecorMove();
+      } else if (!press.moved) {
+        if (this.wakeIfHeadTapped(pointer)) this.deselectDecor();
+        else if (press.hit && this.decorService.isRoomLoaded()) {
+          this.selectDecor(press.hit);
+        } else {
+          this.deselectDecor();
+        }
       }
+    });
 
-      if (this.isPlacementBlocked(sprite)) {
-        sprite.setPosition(sprite.getData('origX'), sprite.getData('origY'));
-      }
-
-      this.decorManagerService.refreshSelectionFeedback(sprite, this.scene!);
-      this.updateToolboxPosition();
-
-      const moved =
-        Math.abs(sprite.x - sprite.getData('origX')) > 1 ||
-        Math.abs(sprite.y - sprite.getData('origY')) > 1;
-      if (moved) {
-        this.saveRoomLayout();
-      }
+    scene.input.on('pointerupoutside', () => {
+      this.suppressPanUntilRelease = false;
+      this.cancelDecorMove();
     });
   }
 
-  private selectDecor(sprite: Phaser.GameObjects.Sprite): void {
-    // The floor is about to change, and this item could end up hidden.
-    if (this.isFloorTransitioning) return;
+  private finishDecorMove(): void {
+    const dropped = this.decorEditor?.drop();
+    this.updateToolboxPosition();
+    if (!dropped?.entry || !dropped.resolved?.valid || !this.decorLayer) return;
 
-    this.deselectDecor();
-    this.selectedDecor = sprite;
-    this.setActiveDecorForDragging(sprite);
-    if (this.scene) {
-      this.decorManagerService.selectDecor(sprite, this.scene, () => {});
-      if (!this.decorToolbox && !this.isVisiting) {
-        this.decorToolbox = this.decorManagerService.setupDecorToolbox(
-          this.scene,
-          () => this.toggleRotation(),
-          () => this.deleteSelectedDecor()
-        );
-      }
-      this.decorToolbox?.setVisible(true);
+    const { entry, resolved } = dropped;
+    const before = entry.placement;
+    const after = resolved.placement;
+    if (
+      before.u === after.u &&
+      before.v === after.v &&
+      before.rotation === after.rotation
+    ) {
+      return;
+    }
+    entry.home = undefined;
+    this.decorLayer.update(entry, after);
+    this.syncActiveLayerToFloorLayouts();
+    this.decorEditor?.select(entry);
+    this.updateToolboxPosition();
+    this.saveRoomLayout();
+  }
+
+  private cancelDecorMove(): void {
+    this.decorPress = null;
+    this.isDraggingDecor = false;
+    if (this.decorEditor?.isMoving) {
+      this.decorEditor.cancel();
       this.updateToolboxPosition();
     }
+  }
+
+  private selectDecor(entry: PlacedDecor): void {
+    if (!this.scene || !this.decorEditor || this.isFloorTransitioning) return;
+    this.decorEditor.select(entry);
+    this.decorToolbox ??= this.decorManagerService.setupDecorToolbox(
+      this.scene,
+      () => this.toggleRotation(),
+      () => this.deleteSelectedDecor()
+    );
+    this.updateToolboxPosition();
   }
 
   private deselectDecor(): void {
-    if (this.selectedDecor) {
-      this.selectedDecor.clearTint();
-      const border = (this.selectedDecor as any).__selectionBorder;
-      if (border) border.setVisible(false);
-      const overlay = (this.selectedDecor as any).__selectionOverlay;
-      if (overlay) overlay.setVisible(false);
-      this.selectedDecor = null;
-    }
-    this.setActiveDecorForDragging(null);
-    if (this.decorToolbox) {
-      this.decorToolbox.setVisible(false);
-    }
-  }
-
-  private setActiveDecorForDragging(
-    active: Phaser.GameObjects.Sprite | null
-  ): void {
-    if (!this.scene || !this.decorSprites) return;
-
-    this.decorSprites.getChildren().forEach(child => {
-      const sprite = child as Phaser.Physics.Arcade.Sprite;
-      if (!sprite.input) return;
-      this.scene!.input.setDraggable(sprite, sprite === active);
-    });
+    this.decorEditor?.select(null);
+    this.decorToolbox?.setVisible(false);
   }
 
   private updateToolboxPosition(): void {
-    if (this.selectedDecor && this.decorToolbox) {
-      const x = this.selectedDecor.x;
-      const y = this.selectedDecor.y - this.selectedDecor.displayHeight / 2 - 8;
-      this.decorToolbox.setPosition(x, y);
-    }
+    const selected = this.decorEditor?.selected;
+    if (!selected || !this.decorToolbox || !this.decorLayer) return;
+    const { x, y } = toWorld(selected.placement);
+    const height = this.decorLayer.visualOriginHeight(selected);
+    this.decorToolbox.setPosition(x, y - height - 9).setVisible(true);
   }
 
   private deleteSelectedDecor(): void {
-    if (!this.selectedDecor || !this.decorSprites) return;
+    const selected = this.decorEditor?.selected;
+    if (!selected || !this.decorLayer) return;
 
-    const sprite = this.selectedDecor;
-
-    if (this.decorManagerService.isStairs(sprite)) {
+    if (selected.item.id === FLOOR2_STAIRS_ID) {
       if (this.currentFloor !== 1) {
         this.showToast('Go back to the ground floor to remove the stairs.');
         return;
       }
-      if (this.decorManagerService.hasDecorAboveGroundFloor(this.decorSprites)) {
+      if (this.hasDecorAboveGroundFloor()) {
         this.showToast('Clear Floor 2 first.');
         return;
       }
     }
 
-    this.decorManagerService.deleteDecor(sprite, this.decorSprites);
+    this.decorEditor?.cancel();
     this.deselectDecor();
+    this.decorLayer.remove(selected);
+    this.syncActiveLayerToFloorLayouts();
     this.saveRoomLayout();
   }
 
   private toggleRotation(): void {
-    if (!this.selectedDecor || !this.scene) return;
-
-    const sprite = this.selectedDecor as Phaser.Physics.Arcade.Sprite;
-    const { x, y } = sprite;
-
-    this.decorManagerService.toggleRotation(sprite);
-    // Pushing the stairs aside would move where their walkways end up.
-    if (!this.decorManagerService.isStairs(sprite)) {
-      this.decorManagerService.resolveDecorOverlap(
-        sprite,
-        this.scene,
-        this.decorSprites!
-      );
+    const editor = this.decorEditor;
+    if (!editor?.selected || editor.isDragging) return;
+    if (!editor.rotate(editor.selected)) {
+      this.showToast('No room to turn it here.');
+      return;
     }
-
-    const cantRotate = this.decorManagerService.isStairs(sprite)
-      ? this.isPlacementBlocked(sprite)
-      : this.decorManagerService.isBlockingStairs(sprite, this.decorSprites!);
-    if (cantRotate) {
-      this.decorManagerService.toggleRotation(sprite);
-      sprite.setPosition(x, y);
-      (sprite.body as Phaser.Physics.Arcade.Body | null)?.updateFromGameObject();
-      this.showToast('No room to turn this here.');
-    }
-
-    this.decorManagerService.refreshSelectionFeedback(
-      this.selectedDecor,
-      this.scene
-    );
+    this.syncActiveLayerToFloorLayouts();
     this.updateToolboxPosition();
     this.saveRoomLayout();
   }
 
+  private petsWhoCanSleep(): BedtimePet[] {
+    const pets: BedtimePet[] = [];
+    if (!this.isHomeViewMode && this.dog) {
+      pets.push({
+        id: localStorage.getItem('userId') ?? '',
+        sprite: this.dog,
+        local: true
+      });
+    }
+    this.remotePets.forEach((sprite, id) => {
+      if ((this.remotePetFloors.get(id) ?? 1) === this.currentFloor) {
+        pets.push({ id, sprite, local: false });
+      }
+    });
+    return pets;
+  }
+
+  private onBedtimeMove(): void {
+    if (!this.dog) return;
+    this.syncPetShadow(this.dog);
+    const idle = this.resolvePetAnimationKey(this.dog, 'idle') || 'idle';
+    this.dog.play(idle);
+    this.saveUserSettings(0);
+    this.broadcastPetPosition();
+  }
+
+  private onTuckedIn(): void {
+    if (this.hasExplainedBedtime) return;
+    this.hasExplainedBedtime = true;
+    this.showToast('Tucked in! Move or tap your pet to wake it.');
+  }
+
+  private wakeIfHeadTapped(pointer: Phaser.Input.Pointer): boolean {
+    if (!this.scene || !this.bedtime) return false;
+    const at = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    if (!this.bedtime.isOnOwnHead(at.x, at.y)) return false;
+    this.markLocalActivity();
+    this.bedtime.wake();
+    return true;
+  }
+
+  private disposeDecor(): void {
+    this.bedtime?.destroy();
+    this.bedtime = null;
+    this.decorEditor?.reset();
+    this.decorLayer?.destroy();
+    this.decorLayer = null;
+    this.decorEditor = null;
+    this.decorToolbox = null;
+    this.decorPress = null;
+    this.isDraggingDecor = false;
+    this.suppressPanUntilRelease = false;
+    this.hideDragHint();
+  }
+
   private resetRoomLayout(): void {
+    this.layoutGeneration++;
     this.decorLoadSub?.unsubscribe();
     this.decorService.isRoomLoaded.set(false);
   }
@@ -2450,69 +2551,205 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.resetRoomLayout();
     const targetUserId = this.roomOwnerId || localStorage.getItem('userId');
     if (!targetUserId) return;
+    const numericUserId = parseInt(targetUserId, 10);
 
-    const savedDecor$ = this.decorService
-      .getSavedDecor(parseInt(targetUserId))
-      .pipe(
-        retry({
-          delay: err => {
-            console.error('Failed to load decor, retrying:', err);
-            this.showToast('Unable to load the room. Retrying...');
-            return timer(DECOR_RETRY_INTERVAL_MS);
-          }
-        })
-      );
+    // B3 fix: if returning to our own room while a save is still in-flight or queued,
+    // render the pending local layout immediately instead of stale server data.
+    if (!this.roomOwnerId && !Number.isNaN(numericUserId)) {
+      const pending = this.getPendingSavedRows(numericUserId);
+      if (pending) {
+        void this.showRoomDecor(pending).then(shown => {
+          if (!shown) return;
+          this.finishRoomLoad();
+        });
+        return;
+      }
+    }
+
+    const loadGen = this.layoutGeneration;
+    const savedDecor$ = this.decorService.getSavedDecor(numericUserId).pipe(
+      retry({
+        delay: err => {
+          console.error('Failed to load decor, retrying:', err);
+          this.showToast('Unable to load the room. Retrying...');
+          return timer(DECOR_RETRY_INTERVAL_MS);
+        }
+      })
+    );
 
     this.decorLoadSub = savedDecor$.subscribe({
       next: instances => {
-        if (!instances || instances.length === 0) {
+        if (this.layoutGeneration !== loadGen) return;
+        const newerLocal =
+          !this.roomOwnerId && !Number.isNaN(numericUserId)
+            ? this.getPendingSavedRows(numericUserId)
+            : null;
+        void this.showRoomDecor(newerLocal ?? instances ?? []).then(shown => {
+          if (!shown) return;
           this.finishRoomLoad();
-          return;
-        }
-
-        const availableIds = new Set(this.decorService.items().map(i => i.id));
-        let pendingAdds = instances.filter(i =>
-          availableIds.has(i.decorId)
-        ).length;
-        if (pendingAdds === 0) {
-          this.finishRoomLoad();
-          return;
-        }
-
-        const onDecorAdded = () => {
-          pendingAdds -= 1;
-          if (pendingAdds === 0) {
-            this.finishRoomLoad();
-          }
-        };
-
-        this.decorManagerService.restoreDecorSnapshot(
-          this.scene!,
-          instances,
-          (item, x, y, rotation, floor) => {
-            this.addDecor(item, x, y, rotation, onDecorAdded, floor);
-          }
-        );
+        });
       }
     });
   }
 
   private finishRoomLoad(): void {
-    this.decorManagerService.refreshDecorCounts(this.decorSprites);
+    this.movePetsOutOfDecor();
     this.decorService.isRoomLoaded.set(true);
 
     // Without stairs there would be no way back down from Floor 2.
-    if (
-      this.currentFloor === 2 &&
-      !this.decorManagerService.findStairs(this.decorSprites)
-    ) {
+    if (this.currentFloor === 2 && !this.findStairsPlacement()) {
       const center = this.gameScene.getWorldCenter();
       this.dog?.setPosition(center.x, center.y + 27);
       this.applyFloor(1);
     }
   }
 
-  // One image load can finish several drops, and overlapping saves can duplicate the room
+  private syncActiveLayerToFloorLayouts(): void {
+    const layer = this.decorLayer;
+    if (!layer) return;
+
+    const floor = this.currentFloor;
+    this.floorLayouts[floor].placements = layer.all
+      .filter(entry => !entry.stairwell)
+      .map(entry => entry.placement);
+
+    // If the stairwell was moved or rotated while on Floor 2, sync its coordinates back to Floor 1.
+    if (floor === 2) {
+      const stairwell = layer.all.find(entry => entry.stairwell);
+      if (stairwell) {
+        const idx = this.floorLayouts[1].placements.findIndex(
+          p => p.decorId === FLOOR2_STAIRS_ID
+        );
+        if (idx >= 0) {
+          this.floorLayouts[1].placements[idx] = stairwell.placement;
+        }
+      }
+    }
+  }
+
+  private renderFloorIntoLayer(floor: 1 | 2): Map<string, { item: DecorItem; stairwell: boolean }> {
+    const layer = this.decorLayer;
+    const toLoad = new Map<string, { item: DecorItem; stairwell: boolean }>();
+    if (!layer) return toLoad;
+
+    this.decorEditor?.reset();
+    this.decorToolbox?.setVisible(false);
+    layer.clear();
+
+    for (const placement of this.floorLayouts[floor].placements) {
+      const item = this.decorManagerService.findItem(placement.decorId);
+      if (!item) continue;
+      toLoad.set(item.id, { item, stairwell: false });
+      layer.add(item, placement, false);
+    }
+
+    if (floor === 2) {
+      const stairsPlacement = this.floorLayouts[1].placements.find(
+        p => p.decorId === FLOOR2_STAIRS_ID
+      );
+      const stairsItem =
+        stairsPlacement && this.decorManagerService.findItem(FLOOR2_STAIRS_ID);
+      if (stairsPlacement && stairsItem) {
+        toLoad.set(`${stairsItem.id}:down`, {
+          item: stairsItem,
+          stairwell: true
+        });
+        layer.add(stairsItem, stairsPlacement, true);
+      }
+    }
+
+    this.decorManagerService.refreshDecorCounts(layer.all);
+    return toLoad;
+  }
+
+  /**
+   * Draws a saved multi-floor layout, converting older rows per floor (in memory only).
+   * Resolves false if something newer replaced it meanwhile.
+   */
+  private async showRoomDecor(
+    rows: readonly DecorInstance[]
+  ): Promise<boolean> {
+    const layer = this.decorLayer;
+    if (!layer) return false;
+    const generation = ++this.layoutGeneration;
+
+    const floor1Rows: DecorInstance[] = [];
+    const floor2Rows: DecorInstance[] = [];
+    let seenStairs = false;
+
+    for (const row of rows) {
+      if (row.decorId === FLOOR2_STAIRS_ID) {
+        if (!seenStairs) {
+          seenStairs = true;
+          floor1Rows.push({ ...row, floor: 1 });
+        }
+      } else if (row.floor === 2) {
+        floor2Rows.push(row);
+      } else {
+        floor1Rows.push(row);
+      }
+    }
+
+    const floor1Layout = readLayout(floor1Rows);
+    const stairs = floor1Layout.placements.find(
+      p => p.decorId === FLOOR2_STAIRS_ID
+    );
+    const floor2Options: OccupancyOptions | undefined = stairs
+      ? {
+          reservedKeys: [
+            ...stairsWalkwayClaims(stairs, 2),
+            ...new Set(
+              // Reserve the stairwell footprint on Floor 2 during legacy conversion too.
+              (() => {
+                const occ = new Occupancy([stairs]);
+                const keys: string[] = [];
+                for (let u = 1; u < 56; u += 2) {
+                  for (let v = 1; v < 52; v += 2) {
+                    const k = `${u},${v}`;
+                    if (!occ.areKeysClear([k])) keys.push(k);
+                  }
+                }
+                return keys;
+              })()
+            )
+          ]
+        }
+      : undefined;
+    const floor2Layout = readLayout(floor2Rows, floor2Options);
+
+    this.floorLayouts = {
+      1: floor1Layout,
+      2: floor2Layout
+    };
+
+    const toLoad = this.renderFloorIntoLayer(this.currentFloor);
+
+    await Promise.all(
+      [...toLoad.values()].map(({ item, stairwell }) =>
+        layer.load(item, stairwell)
+      )
+    );
+    return layer === this.decorLayer && generation === this.layoutGeneration;
+  }
+
+  /** Rooms saved before the grid can leave a pet standing inside furniture. */
+  private movePetsOutOfDecor(): void {
+    if (this.dog && !this.isHomeViewMode) this.movePetOutOfDecor(this.dog);
+    if (this.isHomeViewMode) {
+      this.remotePets.forEach(pet => this.movePetOutOfDecor(pet));
+    }
+  }
+
+  private movePetOutOfDecor(pet: Phaser.GameObjects.Sprite): void {
+    if (!this.decorLayer || this.bedtime?.isInBed(pet)) return;
+    const foot = petFoot(pet.x, pet.y);
+    const free = this.decorLayer.rescueStandable(foot);
+    if (free === foot) return;
+    const { x, y } = petAtFoot(free);
+    pet.setPosition(x, y);
+    this.syncPetShadow(pet);
+  }
+
   private queuePlacementSave(): void {
     if (this.isPlacementSaveQueued) return;
     this.isPlacementSaveQueued = true;
@@ -2524,52 +2761,47 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   private saveRoomLayout(): void {
     const userId = localStorage.getItem('userId');
-    if (!userId || !this.decorSprites || this.isVisiting) return;
-    // A save replaces the whole room, so never save one that hasn't fully loaded
+    if (!userId || !this.decorLayer || this.isVisiting) return;
     if (!this.decorService.isRoomLoaded()) return;
 
-    this.decorManagerService.refreshDecorCounts(this.decorSprites);
-    const instances = this.decorManagerService.getDecorInstances(
-      this.decorSprites,
-      parseInt(userId)
+    this.syncActiveLayerToFloorLayouts();
+    this.decorManagerService.refreshDecorCounts(this.decorLayer.all);
+    const numericUserId = parseInt(userId, 10);
+    const rows = this.decorManagerService.serializeMultiFloorLayout(
+      this.floorLayouts,
+      numericUserId
     );
 
     this.isSavingRoom = true;
-    this.decorService.saveDecor(parseInt(userId), instances).subscribe({
-      next: () => {
-        if (this.activeRoomId) {
-          this.roomMultiplayer.syncDecorChanges(
-            this.activeRoomId,
-            userId,
-            instances
-          );
-        }
-        setTimeout(() => (this.isSavingRoom = false), 800);
-      },
-      error: err => {
-        console.error('Failed to save decor:', err);
-        this.isSavingRoom = false;
-      }
-    });
+    this.saveRowsToQueue(numericUserId, rows);
+  }
+
+  private onLayoutSaved(userId: number, rows: DecorInstance[]): void {
+    if (this.isVisiting || !this.activeRoomId) return;
+    this.roomMultiplayer.syncDecorChanges(
+      this.activeRoomId,
+      String(userId),
+      rows
+    );
   }
 
   private isInsideFloor(x: number, y: number): boolean {
-    if (!this.scene) return true;
-
-    const centerX = 1000;
-    const centerY = 1000;
-    const lx = x - centerX;
-    const ly = y - centerY;
-
-    if (162 * lx - 290 * ly - 37700 > 0) return false;
-    if (144 * lx + 290 * ly - 51040 > 0) return false;
-    if (-154 * lx + 285 * ly - 50160 > 0) return false;
-    if (-152 * lx - 285 * ly - 37050 > 0) return false;
-
-    return true;
+    return isOnFloor(petFoot(x, y), FLOOR_MARGIN);
   }
 
-  private saveUserSettings(): void {
+  private isBlockedByDecor(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number
+  ): boolean {
+    return !!this.decorLayer?.isBlocked(
+      petFoot(fromX, fromY),
+      petFoot(toX, toY)
+    );
+  }
+
+  private saveUserSettings(delayMs = SETTINGS_SAVE_DELAY_MS): void {
     if (this.roomOwnerId || !this.dog || !this.scene) return;
 
     if (this.settingsSaveTimeout) {
@@ -2581,7 +2813,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     // Read now, as by the time this saves the scene may be showing someone else's home.
     const settings: UserSettings = {
-      userId: parseInt(userId),
+      userId: parseInt(userId, 10),
       lastPetX: this.dog.x,
       lastPetY: this.dog.y,
       lastFloor: this.currentFloor,
@@ -2595,12 +2827,19 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       neighborhoodPanelCollapsed: this.friendService.isCollapsed()
     };
 
+    if (delayMs <= 0) {
+      this.settingsSaveTimeout = null;
+      this.pendingSettingsSave = null;
+      this.userSettingsService.saveSettings(settings).subscribe();
+      return;
+    }
+
     this.pendingSettingsSave = settings;
     this.settingsSaveTimeout = setTimeout(() => {
       this.settingsSaveTimeout = null;
       this.pendingSettingsSave = null;
       this.userSettingsService.saveSettings(settings).subscribe();
-    }, 5000);
+    }, delayMs);
   }
 
   protected syncBackgroundMusic(): void {
@@ -2730,21 +2969,33 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private onMoveComplete(): void {
     this.isMoving = false;
     if (this.dog) {
-      // Delay the idle animation for a smoother transition from walk
-      // Only switch to idle if no keys are currently held
       setTimeout(() => {
         if (
           this.dog &&
           this.pressedArrowKeys.size === 0 &&
           !this.currentJoystickDirection
         ) {
-          const idleAnim = this.resolvePetAnimationKey(this.dog, 'idle') || 'idle';
+          const idleAnim =
+            this.resolvePetAnimationKey(this.dog, 'idle') || 'idle';
           this.dog.play(idleAnim);
         }
       }, 200);
     }
     this.saveUserSettings();
     this.markLocalActivity();
+  }
+
+  private broadcastPetPosition(): void {
+    const userId = localStorage.getItem('userId');
+    if (this.activeRoomId && userId && this.dog) {
+      this.roomMultiplayer.syncPetPosition(
+        this.activeRoomId,
+        this.dog.x,
+        this.dog.y,
+        userId,
+        this.currentFloor
+      );
+    }
   }
 
   private reportActivityThrottled(): void {
@@ -2808,7 +3059,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
           this.remoteChatBubbles.set(userId, []);
           this.applyRemotePetVisibility(userId);
         },
-        onRemotePetMoved: (userId, x, y, floor) => {
+        onRemotePetMoved: (userId, _x, _y, floor) => {
           this.remotePetFloors.set(userId, Number(floor) === 2 ? 2 : 1);
           this.applyRemotePetVisibility(userId);
         },
@@ -2842,23 +3093,15 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         },
         onDecorUpdated: instances => {
           if (this.roomOwnerId) {
-            // This layout supersedes any initial load that is still retrying
             this.decorLoadSub?.unsubscribe();
-            this.decorService.isRoomLoaded.set(true);
-            this.decorManagerService.clearAllDecor(this.decorSprites);
-            this.decorManagerService.restoreDecorSnapshot(
-              this.scene!,
-              instances,
-              (item, x, y, rotation, floor) => {
-                this.addDecor(item, x, y, rotation, undefined, floor);
-              }
-            );
-
             if (!instances.some(i => i.decorId === FLOOR2_STAIRS_ID)) {
               // Placing the stairs again can pick a different room.
               this.floor2RoomKey = null;
               this.returnToGroundFloor();
             }
+            void this.showRoomDecor(instances).then(shown => {
+              if (shown) this.decorService.isRoomLoaded.set(true);
+            });
           }
         },
         onFloor2RoomUpdated: roomKey => {
@@ -2895,7 +3138,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const center = this.gameScene.getWorldCenter();
     let petX = center.x + 24;
     let petY = center.y + 20;
-    let ownerFloor = 1;
+    let ownerFloor: 1 | 2 = 1;
 
     const roomOwnerNumericId = parseInt(ownerId, 10);
     if (!Number.isNaN(roomOwnerNumericId)) {
@@ -2914,8 +3157,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       }
     }
 
-    // Do not let a stale settings snapshot override live SignalR floor/spawn state
-    // that arrived while the settings request was in flight.
     if (
       !this.scene ||
       this.roomOwnerId !== ownerId ||
@@ -2925,8 +3166,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    // In view mode the viewer cannot walk up stairs, so follow an owner who
-    // saved on Floor 2 instead of hiding their snapshot pet on an empty floor.
     if (this.isHomeViewMode && ownerFloor === 2) {
       if (this.floor2RoomKey && this.scene) {
         try {
@@ -2957,6 +3196,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
           this.remotePets.set(userId, sprite);
           this.remoteChatBubbles.set(userId, []);
           this.applyRemotePetVisibility(userId);
+          if (this.decorService.isRoomLoaded()) this.movePetOutOfDecor(sprite);
         },
         onRemoteStatusChanged: (userId, isOnline) => {
           this.updateRemoteRestIcon(userId, isOnline);
@@ -3015,7 +3255,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    if (this.snapshotRoamTween?.isPlaying()) {
+    if (this.snapshotRoamTween?.isPlaying() || this.bedtime?.isInBed(pet)) {
       return;
     }
 
@@ -3067,8 +3307,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
       return;
     }
-
-    // No valid direction found this cycle; next tick will try another direction.
   }
 
   private canSnapshotPetMoveTo(
@@ -3085,14 +3323,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return false;
     }
 
-    const blocksDecor = this.petMovementService.isCollidingWithDecor(
-      x,
-      y,
-      pet as unknown as Phaser.Physics.Arcade.Sprite,
-      this.decorSprites,
-      this.scene
-    );
-    if (blocksDecor) {
+    if (this.isBlockedByDecor(pet.x, pet.y, x, y)) {
       return false;
     }
 
@@ -3160,23 +3391,27 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     return null;
   }
 
-  private update(scene: Phaser.Scene): void {
-    if (!this.dog) return;
+  private update(_scene: Phaser.Scene): void {
+    if (!this.dog || this.activeMinigame) return;
 
+    if (this.bedtime && this.decorService.isRoomLoaded()) {
+      this.bedtime.update();
+    }
     this.updateRenderDepths();
 
-    // Handle continuous movement from held arrow keys or joystick
-    if (!this.isMoving) {
+    if (this.pressedArrowKeys.size === 0 && !this.currentJoystickDirection) {
+      this.bedtime?.inputReleased();
+    }
+
+    if (!this.isMoving && !this.bedtime?.isBusy) {
       if (this.currentJoystickDirection) {
         this.moveStep(this.currentJoystickDirection);
       } else if (this.pressedArrowKeys.size > 0) {
-        // Check for diagonal movements first
         const hasUp = this.pressedArrowKeys.has('up');
         const hasDown = this.pressedArrowKeys.has('down');
         const hasLeft = this.pressedArrowKeys.has('left');
         const hasRight = this.pressedArrowKeys.has('right');
 
-        // Diagonal movements
         if (hasUp && hasLeft) {
           this.moveStep('up-left');
         } else if (hasUp && hasRight) {
@@ -3185,9 +3420,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
           this.moveStep('down-left');
         } else if (hasDown && hasRight) {
           this.moveStep('down-right');
-        }
-        // Single direction movements (with priority)
-        else if (hasDown) {
+        } else if (hasDown) {
           this.moveStep('down');
         } else if (hasUp) {
           this.moveStep('up');
@@ -3290,21 +3523,25 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       }
     }
 
+    // A tucked-in pet has its own cloud, by its head.
+    if (this.bedtime?.isBusy) this.localRestIcon?.setVisible(false);
+    else this.localRestIcon?.setVisible(true);
+    this.remoteRestIcons.forEach((icon, userId) => {
+      const pet = this.remotePets.get(userId);
+      const onSameFloor =
+        (this.remotePetFloors.get(userId) ?? 1) === this.currentFloor;
+      if (pet && icon.active) icon.setVisible(onSameFloor && pet.visible);
+    });
+
     this.updateStairsArmed();
 
-    if (!this.isInsideFloor(this.dog.x, this.dog.y)) {
-      this.dog.body.setVelocity(0, 0);
-      const sc = scene as any;
-      this.dog.x += (sc.centerX - this.dog.x) * 0.1;
-      this.dog.y += (sc.centerY + 27 - this.dog.y) * 0.1;
+    if (
+      !this.bedtime?.isHopping &&
+      !isOnFloor(petFoot(this.dog.x, this.dog.y))
+    ) {
+      this.dog.body?.setVelocity?.(0, 0);
+      this.movePetOutOfDecor(this.dog);
     }
-  }
-
-  private calculateLevelFromExp(totalExp: number): number {
-    if (totalExp < 10) return 1;
-    const normalized = totalExp / 5.0;
-    const level = Math.floor((Math.sqrt(1 + 4 * normalized) - 1) / 2);
-    return Math.max(1, level + 1);
   }
 
   private syncPetShadow(pet: Phaser.GameObjects.Sprite | null): void {
@@ -3319,69 +3556,28 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     shadow.y = pet.y + 10;
   }
 
-  private isWallLikeDecor(sprite: Phaser.Physics.Arcade.Sprite): boolean {
-    const category = (sprite.getData('decorCategory') as string) || '';
-    if (category === 'wall') {
-      return true;
-    }
-
-    const decorId = (sprite.getData('decorId') as string) || '';
-    if (decorId.toLowerCase().startsWith('w')) {
-      return true;
-    }
-
-    const item = sprite.getData('item') as { name?: string } | undefined;
-    return (item?.name || '').toLowerCase().includes('wall');
-  }
-
   private updateRenderDepths(): void {
     this.updatePetDepth(this.dog);
 
     this.remotePets.forEach(remotePet => {
       this.updatePetDepth(remotePet);
     });
-
-    if (this.decorSprites) {
-      this.decorSprites.getChildren().forEach(child => {
-        const decor = child as Phaser.GameObjects.Sprite;
-        const item = decor.getData('item') as DecorItem | undefined;
-
-        if (!isRugItem(item)) {
-          this.updateSpriteDepth(decor);
-        }
-      });
-    }
-
-    const selectedOverlay = (this.selectedDecor as any)?.__selectionOverlay as
-      | Phaser.GameObjects.Image
-      | undefined;
-    if (selectedOverlay && this.selectedDecor) {
-      selectedOverlay.setDepth(this.selectedDecor.depth + 0.05);
-    }
-
-    const selectedBorder = (this.selectedDecor as any)?.__selectionBorder as
-      | Phaser.GameObjects.Graphics
-      | undefined;
-    if (selectedBorder && this.selectedDecor) {
-      selectedBorder.setDepth(this.selectedDecor.depth + 0.05);
-    }
   }
 
   private updatePetDepth(pet: Phaser.GameObjects.Sprite | null): void {
-    if (!pet) return;
+    if (!pet || !this.decorLayer) return;
 
-    this.updateSpriteDepth(pet);
+    pet.setDepth(
+      pet === this.dog && this.bedtime?.isHopping
+        ? this.bedtime.depthWhileHopping()
+        : this.decorLayer.depthForPet(pet.x, pet.y, petFoot(pet.x, pet.y))
+    );
 
     const shadow = (pet as any).shadow as
       | Phaser.GameObjects.Container
       | undefined;
     if (shadow && shadow.active) {
-      shadow.setDepth(pet.depth - this.shadowDepthOffset);
+      shadow.setDepth(pet.depth - SHADOW_DEPTH_GAP);
     }
-  }
-
-  private updateSpriteDepth(sprite: Phaser.GameObjects.Sprite): void {
-    const footY = sprite.y + sprite.displayHeight * this.spriteFootOffsetFactor;
-    sprite.setDepth(footY * this.depthScale);
   }
 }

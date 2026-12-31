@@ -34,10 +34,7 @@
   </app-game-hud>
 
 
-  <div
-    id="game-container"
-    (dragover)="onDragOver($event)"
-    (drop)="onDrop($event)"></div>
+  <div id="game-container"></div>
 
   <app-game-side-panels
     #sidePanels
@@ -83,6 +80,7 @@
       [style.top.px]="touchGhostY">
       <span class="ghost-label">
         {{ touchGhostCanDrop && !touchGhostIsValid ? '❌ Can\'t drop here' : 'Drop in room' }}
+        <span class="key-hint">· R to rotate</span>
       </span>
     </div>
   }

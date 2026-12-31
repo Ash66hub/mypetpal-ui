@@ -1,41 +1,28 @@
 import { PetMovementService } from './pet-movement.service';
 
-describe('PetMovementService.isMoveBlockedByDecor', () => {
-  const chair = { name: 'chair' };
-  const sofa = { name: 'sofa' };
+describe('PetMovementService', () => {
   let service: PetMovementService;
-  let collisions: Record<string, unknown[]>;
-
-  const blocked = (fromX: number, toX: number) =>
-    service.isMoveBlockedByDecor(fromX, 0, toX, 0, {} as any, {} as any, {} as any);
 
   beforeEach(() => {
-    service = new PetMovementService({} as any);
-    collisions = {};
-    spyOn(service, 'findCollidingDecor').and.callFake(
-      (x: number) => (collisions[x] ?? []) as any
-    );
+    service = new PetMovementService();
   });
 
-  it('allows a move into open floor', () => {
-    expect(blocked(0, 5)).toBeFalse();
+  it('collides only with visible remote pets on the same floor', () => {
+    const visiblePet: any = { x: 100, y: 100, visible: true };
+    const hiddenPet: any = { x: 50, y: 50, visible: false };
+    const remotePets = new Map<string, any>([
+      ['2', visiblePet],
+      ['3', hiddenPet]
+    ]);
+
+    expect(service.isCollidingWithRemotePets(100.5, 100.5, remotePets)).toBeTrue();
+    expect(service.isCollidingWithRemotePets(50, 50, remotePets)).toBeFalse();
+    expect(service.isCollidingWithRemotePets(120, 120, remotePets)).toBeFalse();
   });
 
-  it('blocks walking into decor from open floor', () => {
-    collisions[5] = [chair];
-    expect(blocked(0, 5)).toBeTrue();
-  });
-
-  it('lets a pet stuck in decor walk out of or through that decor', () => {
-    collisions[0] = [chair];
-    expect(blocked(0, 5)).toBeFalse();
-    collisions[5] = [chair];
-    expect(blocked(0, 5)).toBeFalse();
-  });
-
-  it('does not let a stuck pet walk into other decor', () => {
-    collisions[0] = [chair];
-    collisions[5] = [chair, sofa];
-    expect(blocked(0, 5)).toBeTrue();
+  it('clamps zoom between minimum and maximum bounds', () => {
+    expect(service.zoomOut(2)).toBe(2);
+    expect(service.zoomIn(12)).toBe(12);
+    expect(service.zoomIn(6)).toBe(6.5);
   });
 });

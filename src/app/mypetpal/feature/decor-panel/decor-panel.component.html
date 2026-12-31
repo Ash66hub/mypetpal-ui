@@ -53,10 +53,7 @@
                 [class.locked]="isBlocked(item)"
                 [class.touch-dragging]="touchDraggingItemId === item.id"
                 [class.draggable]="!isBlocked(item)"
-                [draggable]="!isBlocked(item)"
-                (dragstart)="onDragStart($event, item)"
-                (dragend)="onDragEnd()"
-                (drag)="onDrag($event)"
+                (mousedown)="onMouseDown($event, item)"
                 (touchstart)="onTouchDragStart($event, item)"
                 (touchmove)="onTouchDragMove($event)"
                 (touchend)="onTouchDragEnd($event)"
@@ -72,6 +69,7 @@
                   <img
                     [src]="item.imagePath"
                     [alt]="item.name"
+                    draggable="false"
                     class="asset-thumb" />
 
                   @if (!isBlocked(item)) {

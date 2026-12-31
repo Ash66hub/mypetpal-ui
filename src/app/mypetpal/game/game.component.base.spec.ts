@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { Subject } from 'rxjs';
 import * as Phaser from 'phaser';
+import { FLOOR2_STAIRS_ID } from '../../core/decor/decor.service';
+import { RoomLayoutSaverService } from './services/layout-saver';
 import { GameComponentCore } from './game.component.base';
 
 const { FADE_OUT_COMPLETE, FADE_IN_COMPLETE } = Phaser.Cameras.Scene2D.Events;
@@ -20,18 +22,25 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 };
 
-describe('GameComponentCore Floor 2', () => {
-  const stairsItem: any = { id: 'f105', name: 'Floor 2' };
-  const stairs: any = { x: 1000, y: 1000 };
+describe('GameComponentCore Floor 2, saver and editing guards', () => {
+  const stairsItem: any = {
+    id: FLOOR2_STAIRS_ID,
+    name: 'Floor 2',
+    category: 'furniture',
+    imagePath: 'assets/decor/v2/furniture/stairs_SE.png',
+    levelRequired: 15
+  };
 
   let game: any;
   let dialog: any;
   let closed$: Subject<string | undefined>;
   let petService: any;
+  let decorService: any;
   let decorManager: any;
   let gameScene: any;
   let roomMultiplayer: any;
   let settingsService: any;
+  let saverService: any;
   let cameraEvents: Record<string, () => void>;
 
   const fire = (event: string) => {
@@ -47,30 +56,52 @@ describe('GameComponentCore Floor 2', () => {
         .createSpy('open')
         .and.callFake(() => ({ afterClosed: () => closed$ }))
     };
+    saverService = {
+      isBusy: false,
+      save: jasmine.createSpy('save'),
+      latestPending: jasmine.createSpy('latestPending').and.returnValue(null),
+      subscribe: () => () => {}
+    };
+
     TestBed.configureTestingModule({
-      providers: [{ provide: MatDialog, useValue: dialog }]
+      providers: [
+        { provide: MatDialog, useValue: dialog },
+        { provide: RoomLayoutSaverService, useValue: saverService }
+      ]
     });
 
     petService = { setFloor2Room: jasmine.createSpy('setFloor2Room') };
+    decorService = {
+      currentFloor: { set() {} },
+      isRoomLoaded: { set: jasmine.createSpy('setRoomLoaded') },
+      getSavedDecor: jasmine.createSpy('getSavedDecor')
+    };
     decorManager = {
-      findStairs: jasmine.createSpy('findStairs').and.returnValue(stairs),
-      selectDecor: jasmine.createSpy('selectDecor'),
+      findItem: (id: string) =>
+        id === FLOOR2_STAIRS_ID
+          ? stairsItem
+          : {
+              id,
+              name: id,
+              category: 'furniture',
+              imagePath: 'assets/decor/v2/furniture/chair_SE.png',
+              levelRequired: 1
+            },
       setupDecorToolbox: () => ({ setVisible() {}, setPosition() {} }),
-      getStairsArrival: () => ({ x: 1000, y: 1000 }),
-      applyFloorVisibility: () => {},
       refreshDecorCounts: () => {},
-      clearAllDecor: () => {},
-      restoreDecorSnapshot: () => {}
+      serializeMultiFloorLayout: () => []
     };
     gameScene = {
       ensureRoomTexture: jasmine
         .createSpy('ensureRoomTexture')
         .and.returnValue(Promise.resolve()),
-      setRoomTexture: jasmine.createSpy('setRoomTexture')
+      setRoomTexture: jasmine.createSpy('setRoomTexture'),
+      getWorldCenter: () => ({ x: 1000, y: 1000 })
     };
     roomMultiplayer = {
       initializeRoom: jasmine.createSpy('initializeRoom').and.returnValue([]),
-      syncPetPosition: () => {}
+      syncPetPosition: () => {},
+      syncDecorChanges: () => {}
     };
     settingsService = {
       saveSettings: jasmine
@@ -85,10 +116,7 @@ describe('GameComponentCore Floor 2', () => {
           petService,
           {} as any,
           {} as any,
-          {
-            currentFloor: { set() {} },
-            isRoomLoaded: { set() {} }
-          } as any,
+          decorService,
           settingsService,
           {} as any,
           {} as any,
@@ -128,7 +156,15 @@ describe('GameComponentCore Floor 2', () => {
       },
       play: jasmine.createSpy('play')
     };
-    game.decorSprites = { getChildren: () => [] };
+    game.floorLayouts = {
+      1: {
+        placements: [
+          { decorId: FLOOR2_STAIRS_ID, rotation: 'SE', u: 13.5, v: 13 }
+        ],
+        unknown: []
+      },
+      2: { placements: [], unknown: [] }
+    };
     game.isInsideFloor = () => true;
     game.currentPet = { petId: 7 };
     game.floor2RoomKey = 'room3';
@@ -158,13 +194,17 @@ describe('GameComponentCore Floor 2', () => {
     game.currentFloor = 2;
     game.initRoomMultiplayer();
     const onFloor2RoomUpdated =
-      roomMultiplayer.initializeRoom.calls.mostRecent().args[4].onFloor2RoomUpdated;
+      roomMultiplayer.initializeRoom.calls.mostRecent().args[4]
+        .onFloor2RoomUpdated;
 
     onFloor2RoomUpdated('room2');
     await flush();
 
     expect(game.floor2RoomKey).toBe('room2');
-    expect(gameScene.ensureRoomTexture).toHaveBeenCalledWith(game.scene, 'room2');
+    expect(gameScene.ensureRoomTexture).toHaveBeenCalledWith(
+      game.scene,
+      'room2'
+    );
     expect(gameScene.setRoomTexture).toHaveBeenCalledWith(game.scene, 'room2');
   });
 
@@ -179,7 +219,7 @@ describe('GameComponentCore Floor 2', () => {
     fire(FADE_OUT_COMPLETE);
     expect(game.currentFloor).toBe(2);
 
-    decorManager.findStairs.and.returnValue(null);
+    game.floorLayouts[1].placements = [];
     onDecorUpdated([]);
     fire(FADE_IN_COMPLETE);
     await flush();
@@ -218,7 +258,9 @@ describe('GameComponentCore Floor 2', () => {
       game.ngOnDestroy();
 
       expect(settingsService.saveSettings).toHaveBeenCalledTimes(1);
-      expect(settingsService.saveSettings.calls.mostRecent().args[0].lastFloor).toBe(2);
+      expect(
+        settingsService.saveSettings.calls.mostRecent().args[0].lastFloor
+      ).toBe(2);
     });
   });
 
@@ -226,18 +268,23 @@ describe('GameComponentCore Floor 2', () => {
     game.isHomeViewMode = true;
     game.roomOwnerId = '9';
     game.floor2RoomKey = 'room2';
-    game.gameScene.getWorldCenter = () => ({ x: 1000, y: 1000 });
     settingsService.getSettings = () => ({
-      toPromise: () => Promise.resolve({ lastPetX: 1015, lastPetY: 1025, lastFloor: 2 })
+      toPromise: () =>
+        Promise.resolve({ lastPetX: 1015, lastPetY: 1025, lastFloor: 2 })
     });
-    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy('spawnRemotePetSnapshot');
+    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy(
+      'spawnRemotePetSnapshot'
+    );
     game.startSnapshotRoaming = () => {};
 
     await game.spawnRoomOwnerSnapshotPet();
 
     expect(game.currentFloor).toBe(2);
     expect(game.remotePetFloors.get('9')).toBe(2);
-    expect(gameScene.ensureRoomTexture).toHaveBeenCalledWith(game.scene, 'room2');
+    expect(gameScene.ensureRoomTexture).toHaveBeenCalledWith(
+      game.scene,
+      'room2'
+    );
     expect(gameScene.setRoomTexture).toHaveBeenCalledWith(game.scene, 'room2');
   });
 
@@ -245,11 +292,13 @@ describe('GameComponentCore Floor 2', () => {
     game.isHomeViewMode = true;
     game.roomOwnerId = '9';
     game.floor2RoomKey = null;
-    game.gameScene.getWorldCenter = () => ({ x: 1000, y: 1000 });
     settingsService.getSettings = () => ({
-      toPromise: () => Promise.resolve({ lastPetX: 1015, lastPetY: 1025, lastFloor: 2 })
+      toPromise: () =>
+        Promise.resolve({ lastPetX: 1015, lastPetY: 1025, lastFloor: 2 })
     });
-    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy('spawnRemotePetSnapshot');
+    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy(
+      'spawnRemotePetSnapshot'
+    );
     game.startSnapshotRoaming = () => {};
 
     await game.spawnRoomOwnerSnapshotPet();
@@ -288,11 +337,12 @@ describe('GameComponentCore Floor 2', () => {
     const settingsDeferred = deferred<any>();
     game.isHomeViewMode = false;
     game.roomOwnerId = '9';
-    game.gameScene.getWorldCenter = () => ({ x: 1000, y: 1000 });
     settingsService.getSettings = () => ({
       toPromise: () => settingsDeferred.promise
     });
-    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy('spawnRemotePetSnapshot');
+    roomMultiplayer.spawnRemotePetSnapshot = jasmine.createSpy(
+      'spawnRemotePetSnapshot'
+    );
 
     const snapshotPromise = game.spawnRoomOwnerSnapshotPet();
     game.remotePetFloors.set('9', 2);
@@ -303,16 +353,69 @@ describe('GameComponentCore Floor 2', () => {
     expect(roomMultiplayer.spawnRemotePetSnapshot).not.toHaveBeenCalled();
   });
 
-  it('skips setDraggable for non-interactive decor sprites when deselecting', () => {
-    const setDraggable = jasmine.createSpy('setDraggable');
-    game.scene.input.setDraggable = setDraggable;
-    const interactiveSprite = { input: { draggable: true } };
-    const visitorSprite = { input: null };
-    game.decorSprites = { getChildren: () => [interactiveSprite, visitorSprite] };
+  it('renders pending local layout instead of fetching stale server data when returning during a slow save (B3)', async () => {
+    const pendingRows = [
+      { userId: 1, decorId: 'f11', x: 1000, y: 1000, rotation: 'v2:SE', floor: 1 }
+    ];
+    saverService.latestPending.and.returnValue(pendingRows);
+    const showSpy = spyOn<any>(game, 'showRoomDecor').and.returnValue(
+      Promise.resolve(true)
+    );
+    spyOn<any>(game, 'finishRoomLoad');
 
-    game.deselectDecor();
+    game.loadSavedDecor();
+    await flush();
 
-    expect(setDraggable).toHaveBeenCalledTimes(1);
-    expect(setDraggable).toHaveBeenCalledWith(interactiveSprite, false);
+    expect(decorService.getSavedDecor).not.toHaveBeenCalled();
+    expect(showSpy).toHaveBeenCalledWith(pendingRows);
+  });
+
+  it('blocks R rotation and movement behind an open minigame (M5)', () => {
+    const rotateSpy = jasmine.createSpy('rotate');
+    game.decorEditor = {
+      isDragging: false,
+      isMoving: false,
+      selected: { item: { id: 'f5' }, placement: { decorId: 'f5', rotation: 'SE', u: 12, v: 12 } },
+      rotate: rotateSpy
+    };
+    game.onMinigameOpened('avoid-the-junk');
+
+    game.onDecorKey(new KeyboardEvent('keydown', { key: 'r' }));
+    expect(rotateSpy).not.toHaveBeenCalled();
+
+    const startX = game.dog.x;
+    game.moveStep('right');
+    expect(game.dog.x).toBe(startX);
+  });
+
+  it('restores the toolbox and suppresses camera panning until mouse release when Esc cancels a decor move (L1b)', () => {
+    const toolbox = {
+      setPosition: jasmine.createSpy('setPosition').and.callFake(() => toolbox),
+      setVisible: jasmine.createSpy('setVisible')
+    };
+    const selected = {
+      item: { id: 'f11' },
+      placement: { decorId: 'f11', rotation: 'SE', u: 10.5, v: 10.5 }
+    };
+    game.decorToolbox = toolbox;
+    game.decorLayer = { visualOriginHeight: () => 20 };
+    game.decorEditor = {
+      isDragging: true,
+      isMoving: true,
+      selected,
+      cancel: jasmine.createSpy('cancel').and.callFake(() => {
+        game.decorEditor.isDragging = false;
+        game.decorEditor.isMoving = false;
+      })
+    };
+
+    game.onDecorKey(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+    expect(game.decorEditor.cancel).toHaveBeenCalled();
+    expect(game.suppressPanUntilRelease).toBeTrue();
+    expect(toolbox.setVisible).toHaveBeenCalledWith(true);
+
+    game.onGlobalPointerRelease();
+    expect(game.suppressPanUntilRelease).toBeFalse();
   });
 });

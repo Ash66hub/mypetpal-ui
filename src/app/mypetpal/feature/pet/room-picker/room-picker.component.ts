@@ -1,5 +1,6 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { RoomKey } from '../pet';
+import { roomImagePath } from '../room-options';
 
 interface RoomPreviewOption {
   key: RoomKey;
@@ -23,19 +24,19 @@ export class RoomPickerComponent {
       key: 'room1',
       label: 'Room 1',
       description: 'Serene Sage Sanctuary.',
-      previewPath: '/assets/room1.png'
+      previewPath: roomImagePath('room1')
     },
     {
       key: 'room2',
       label: 'Room 2',
       description: 'Toasted Clay Studio.',
-      previewPath: '/assets/room2.png'
+      previewPath: roomImagePath('room2')
     },
     {
       key: 'room3',
       label: 'Room 3',
       description: "Night Owl's Den.",
-      previewPath: '/assets/room3.png'
+      previewPath: roomImagePath('room3')
     }
   ];
 

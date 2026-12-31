@@ -1,5 +1,8 @@
 import { Injectable } from '@angular/core';
 import * as Phaser from 'phaser';
+import { roomImagePath } from '../../feature/pet/room-options';
+import { DEPTH } from '../grid/depth-sort';
+import { ROOM_IMAGE } from '../grid/room-projection';
 import { DebugService } from '../../../core/debug/debug.service';
 
 @Injectable({
@@ -31,6 +34,7 @@ export class GameSceneService {
         autoCenter: Phaser.Scale.CENTER_BOTH
       },
       scene: {
+        key: 'GameScene',
         preload: function (this: Phaser.Scene) {
           sceneCallbacks.preload(this);
         },
@@ -51,7 +55,7 @@ export class GameSceneService {
         arcade: {
           gravity: { x: 0, y: 0 },
           debug: this.debugService.debugMode
-        } 
+        }
       },
       input: {
         keyboard: {
@@ -71,15 +75,14 @@ export class GameSceneService {
       frameWidth: 32,
       frameHeight: 32
     });
-    scene.load.image(roomAssetKey, `/assets/${roomAssetKey}.png`);
+    scene.load.image(roomAssetKey, roomImagePath(roomAssetKey));
     if (floor2RoomKey && floor2RoomKey !== roomAssetKey) {
-      scene.load.image(floor2RoomKey, `/assets/${floor2RoomKey}.png`);
+      scene.load.image(floor2RoomKey, roomImagePath(floor2RoomKey));
     }
-    scene.load.image('f105_down_SE', '/assets/decor/furniture/stairsDown_SE.png');
-    scene.load.image('f105_down_SW', '/assets/decor/furniture/stairsDown_SW.png');
     scene.load.image('rotate', '/assets/rotate.png');
     scene.load.image('trash', '/assets/delete.png');
     scene.load.image('rest', '/assets/rest.png');
+    scene.load.image('sleep-cloud', '/assets/decor/v2/sleep/zzz.png');
   }
 
   setupScene(
@@ -96,9 +99,12 @@ export class GameSceneService {
     const roomCenterX = this.ROOM_CENTER;
     const roomCenterY = this.ROOM_CENTER;
 
-    const room = scene.add.image(roomCenterX, roomCenterY, roomAssetKey);
-    room.displayWidth = 600;
-    room.scaleY = room.scaleX;
+    const room = scene.add
+      .image(ROOM_IMAGE.x, ROOM_IMAGE.y, roomAssetKey)
+      .setOrigin(0)
+      .setScale(ROOM_IMAGE.scale)
+      .setDepth(DEPTH.ROOM);
+    (scene as any).roomImage = room;
 
     const dog = scene.physics.add
       .sprite(dogStartX, dogStartY, petAssetKey)
@@ -132,7 +138,7 @@ export class GameSceneService {
     scene.cameras.main.zoom = cameraZoom;
 
     this.setupPhysicsWorld(scene, roomCenterX, roomCenterY);
-    this.setupInputHandlers(scene, room);
+    this.setupInputHandlers(scene);
     this.storeSceneConstants(scene, roomCenterX, roomCenterY);
 
     setTimeout(() => onSceneReady(scene), 400);
@@ -160,8 +166,8 @@ export class GameSceneService {
 
       scene.load.once(completeEvent, onComplete);
       scene.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
-      scene.load.image(roomAssetKey, `/assets/${roomAssetKey}.png`);
-      scene.load.start();
+      scene.load.image(roomAssetKey, roomImagePath(roomAssetKey));
+      if (!scene.load.isLoading()) scene.load.start();
     });
   }
 
@@ -171,10 +177,11 @@ export class GameSceneService {
       | undefined;
     if (!room) return;
 
-    room.setTexture(roomAssetKey);
-    // The room images differ slightly in width, so the scale must be recalculated.
-    room.displayWidth = 600;
-    room.scaleY = room.scaleX;
+    room
+      .setTexture(roomAssetKey)
+      .setOrigin(0)
+      .setPosition(ROOM_IMAGE.x, ROOM_IMAGE.y)
+      .setScale(ROOM_IMAGE.scale);
   }
 
   private createAnimations(scene: Phaser.Scene, petAssetKey: string): void {
@@ -222,10 +229,11 @@ export class GameSceneService {
     centerY: number
   ): void {
     scene.physics.world.setBounds(
-      centerX - 285,
-      centerY - 130,
-      575,
-      306,
+      // Loose: the grid decides where pets can walk, and their heads rise above the floor.
+      centerX - 310,
+      centerY - 190,
+      620,
+      370,
       true,
       true,
       true,
@@ -233,16 +241,12 @@ export class GameSceneService {
     );
   }
 
-  private setupInputHandlers(
-    scene: Phaser.Scene,
-    room: Phaser.GameObjects.Image
-  ): void {
+  private setupInputHandlers(scene: Phaser.Scene): void {
     scene.scale.on('resize', (gameSize: any) => {
       const newCenterX = gameSize.width / 2;
       const newCenterY = gameSize.height / 2;
       (scene as any).centerX = newCenterX;
       (scene as any).centerY = newCenterY;
-      room.setPosition(newCenterX, newCenterY);
     });
   }
 
@@ -262,12 +266,12 @@ export class GameSceneService {
     onHoverStart: () => void,
     onHoverEnd: () => void
   ): Phaser.GameObjects.Zone {
-    const hoverZone = scene.add.zone(0, 0, 70, 70).setDepth(9).setInteractive(); // Slightly larger for mobile ease
+    const hoverZone = scene.add.zone(0, 0, 70, 70).setDepth(9).setInteractive();
     (hoverZone as any).isHoverZone = true;
 
     hoverZone.on('pointerover', onHoverStart);
     hoverZone.on('pointerout', onHoverEnd);
-    
+
     // Mobile support: Show arrows on tap and prevent camera panning
     hoverZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       (scene as any)._isTouchingPet = true;
@@ -309,14 +313,15 @@ export class GameSceneService {
           return;
         }
 
-        // Support both single-finger and multi-finger panning
-        const centerX = activeTouchPointers.length === 1 
-          ? activeTouchPointers[0].x 
-          : (activeTouchPointers[0].x + activeTouchPointers[1].x) / 2;
-          
-        const centerY = activeTouchPointers.length === 1 
-          ? activeTouchPointers[0].y 
-          : (activeTouchPointers[0].y + activeTouchPointers[1].y) / 2;
+        const centerX =
+          activeTouchPointers.length === 1
+            ? activeTouchPointers[0].x
+            : (activeTouchPointers[0].x + activeTouchPointers[1].x) / 2;
+
+        const centerY =
+          activeTouchPointers.length === 1
+            ? activeTouchPointers[0].y
+            : (activeTouchPointers[0].y + activeTouchPointers[1].y) / 2;
 
         if (!lastTouchPanCenter) {
           lastTouchPanCenter = { x: centerX, y: centerY };
@@ -342,7 +347,6 @@ export class GameSceneService {
     });
 
     scene.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      // Always reset on new finger to prevent jumps when finger count changes
       if (this.isTouchPointer(pointer)) {
         resetTouchPan();
       }
@@ -394,7 +398,6 @@ export class GameSceneService {
 
     scene.input.on('wheel', phaserWheelHandler);
 
-    // Keep zoom working after scene transitions by listening directly on the canvas as a fallback.
     const wheelTarget = scene.input.mouse?.target as HTMLElement | null;
     const domWheelHandler = (event: WheelEvent) => {
       invokeZoom(event.deltaY);

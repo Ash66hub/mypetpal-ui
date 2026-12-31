@@ -1,8 +1,25 @@
-import { Component, OnInit, Input, DoCheck, OnDestroy, HostListener, Output, EventEmitter, Optional } from '@angular/core';
-import { DecorService, DecorItem, FLOOR2_STAIRS_ID } from '../../../core/decor/decor.service';
+import {
+  Component,
+  OnInit,
+  Input,
+  DoCheck,
+  OnDestroy,
+  HostListener,
+  Output,
+  EventEmitter,
+  Optional
+} from '@angular/core';
+import {
+  DecorService,
+  DecorItem,
+  FLOOR2_STAIRS_ID
+} from '../../../core/decor/decor.service';
 import { DebugService } from '../../../core/debug/debug.service';
 import { LeaderboardPanelComponent } from '../leaderboard-panel/leaderboard-panel.component';
 import { SharedModule } from '../../../shared/shared.module';
+
+/** How far (CSS px) the mouse moves before a press becomes a drag. */
+const MOUSE_DRAG_SLOP = 4;
 
 @Component({
   selector: 'app-decor-panel',
@@ -21,8 +38,6 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   public touchGhostX = 0;
   public touchGhostY = 0;
   public touchGhostCanDrop = false;
-  public touchGhostIsValid = true;
-  private transparentDragImage: HTMLImageElement | null = null;
   private lastKnownUserLevel: number = -1;
   private lastKnownDebugMode: boolean = false;
   private touchDraggingItem: DecorItem | null = null;
@@ -30,7 +45,7 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   private activeTouchIdentifier: number | null = null;
   private longPressTimer: ReturnType<typeof setTimeout> | null = null;
   private isLongTouchDragging = false;
-  private activeMouseHold = false;
+  private mousePress: { item: DecorItem; x: number; y: number } | null = null;
   private pendingClientX = 0;
   private pendingClientY = 0;
   private pendingStartX = 0;
@@ -44,12 +59,7 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   constructor(
     public decorService: DecorService,
     @Optional() private debugService?: DebugService
-  ) {
-    if (typeof document !== 'undefined') {
-      this.transparentDragImage = new Image();
-      this.transparentDragImage.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-    }
-  }
+  ) {}
 
   ngOnInit(): void {
     this.updateFilteredItems();
@@ -71,13 +81,18 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.clearLongPressTimer();
+    this.cancelDrag();
   }
 
-  @HostListener('window:decor-drag-validation', ['$event'])
-  public onDragValidation(event: Event): void {
-    const customEvent = event as CustomEvent<{ isValid: boolean }>;
-    this.touchGhostIsValid = customEvent.detail.isValid;
+  /** The game cancels drags on Esc or window blur. */
+  @HostListener('window:decor-drag-cancel')
+  @HostListener('window:blur')
+  public cancelDrag(): void {
+    this.mousePress = null;
+    this.clearLongPressTimer();
+    const wasDragging = !!this.touchDraggingItem;
+    this.clearTouchDragState();
+    if (wasDragging) window.dispatchEvent(new CustomEvent('decor-drag-end'));
   }
 
   public setPanelMode(mode: 'decor' | 'leaderboard'): void {
@@ -122,43 +137,46 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     return this.isLocked(item) || this.isFloorRestricted(item);
   }
 
-  public onDragStart(event: DragEvent, item: DecorItem): void {
-    if (this.isBlocked(item)) {
-      event.preventDefault();
+  // Pointer-based rather than HTML5 drag and drop, which swallows key presses (R to rotate).
+  public onMouseDown(event: MouseEvent, item: DecorItem): void {
+    if (this.isBlocked(item) || event.button !== 0) {
       return;
     }
+    event.preventDefault(); // no text selection or image dragging
+    (document.activeElement as HTMLElement | null)?.blur?.(); // so R isn't typed into chat
+    this.mousePress = { item, x: event.clientX, y: event.clientY };
+  }
 
-    if (this.activeMouseHold) {
-      event.preventDefault();
+  @HostListener('window:mousemove', ['$event'])
+  public onMouseMove(event: MouseEvent): void {
+    const press = this.mousePress;
+    if (!press) return;
+    if (event.buttons === 0) {
+      this.cancelDrag(); // released outside the window
       return;
     }
-
-    if (event.dataTransfer) {
-      event.dataTransfer.setData('decorItem', JSON.stringify(item));
-      event.dataTransfer.effectAllowed = 'copy';
-
-      if (this.transparentDragImage) {
-        event.dataTransfer.setDragImage(this.transparentDragImage, 0, 0);
-      }
+    if (!this.touchDraggingItem) {
+      const moved = Math.hypot(
+        event.clientX - press.x,
+        event.clientY - press.y
+      );
+      if (moved < MOUSE_DRAG_SLOP) return;
+      this.touchDraggingItem = press.item;
+      this.touchDraggingItemId = press.item.id;
+      this.collapsePanelForMobileDrag();
     }
-
-    this.touchDraggingItem = item;
     this.updateTouchGhostFromPoint(event.clientX, event.clientY);
-    window.dispatchEvent(new CustomEvent('decor-html5-drag-start', { detail: { item } }));
-    this.collapsePanelForMobileDrag();
+    this.dispatchDragMoveEvent(press.item, event.clientX, event.clientY);
   }
 
-  public onDrag(event: DragEvent): void {
-    if (!this.touchDraggingItem) return;
-    if (event.clientX === 0 && event.clientY === 0) return; // Ignore final drag tick before drop
-    this.updateTouchGhostFromPoint(event.clientX, event.clientY);
-  }
-
-  @HostListener('window:dragend')
-  public onDragEnd(): void {
-    this.touchDraggingItem = null;
-    window.dispatchEvent(new CustomEvent('decor-html5-drag-end'));
-    this.restorePanelAfterMobileDrag();
+  @HostListener('window:mouseup', ['$event'])
+  public onMouseUp(event: MouseEvent): void {
+    const press = this.mousePress;
+    if (!press) return;
+    if (this.touchDraggingItem) {
+      this.emitDropIfInsideGame(press.item, event.clientX, event.clientY);
+    }
+    this.cancelDrag();
   }
 
   public onTouchDragStart(event: TouchEvent, item: DecorItem): void {
@@ -193,6 +211,11 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
       this.isLongTouchDragging = true;
       this.updateTouchGhostFromPoint(this.pendingClientX, this.pendingClientY);
       this.collapsePanelForMobileDrag();
+      this.dispatchDragMoveEvent(
+        this.touchDraggingItem,
+        this.pendingClientX,
+        this.pendingClientY
+      );
     }, this.longPressDurationMs);
   }
 
@@ -218,9 +241,11 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     }
 
     this.updateTouchGhostFromPoint(touch.clientX, touch.clientY);
-
-    this.dispatchDragMoveEvent(this.touchDraggingItem, touch.clientX, touch.clientY);
-
+    this.dispatchDragMoveEvent(
+      this.touchDraggingItem,
+      touch.clientX,
+      touch.clientY
+    );
     event.preventDefault();
   }
 
@@ -249,36 +274,8 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     event.preventDefault();
   }
 
-  public onMouseHoldStart(event: MouseEvent, item: DecorItem): void {
-    if (this.isBlocked(item) || event.button !== 0) {
-      return;
-    }
-
-    event.preventDefault();
-
-    this.pendingTouchItem = item;
-    this.activeTouchIdentifier = null;
-    this.activeMouseHold = true;
-    this.pendingClientX = event.clientX;
-    this.pendingClientY = event.clientY;
-    this.isLongTouchDragging = false;
-    this.clearLongPressTimer();
-
-    this.longPressTimer = setTimeout(() => {
-      if (!this.pendingTouchItem || !this.activeMouseHold) {
-        return;
-      }
-
-      this.touchDraggingItem = this.pendingTouchItem;
-      this.touchDraggingItemId = this.pendingTouchItem.id;
-      this.isLongTouchDragging = true;
-      this.updateTouchGhostFromPoint(this.pendingClientX, this.pendingClientY);
-    }, this.longPressDurationMs);
-  }
-
   public onTouchDragCancel(): void {
-    this.clearLongPressTimer();
-    this.clearTouchDragState();
+    this.cancelDrag();
   }
 
   private findMatchingTouch(touches: TouchList): Touch | null {
@@ -303,7 +300,6 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
     this.touchDraggingItemId = null;
     this.touchGhostCanDrop = false;
     this.isLongTouchDragging = false;
-    this.activeMouseHold = false;
     this.restorePanelAfterMobileDrag();
   }
 
@@ -360,12 +356,18 @@ export class DecorPanelComponent implements OnInit, DoCheck, OnDestroy {
       clientY <= rect.bottom;
   }
 
-  private dispatchDragMoveEvent(item: DecorItem | null, clientX: number, clientY: number): void {
+  private dispatchDragMoveEvent(
+    item: DecorItem | null,
+    clientX: number,
+    clientY: number
+  ): void {
     if (!item) return;
 
-    window.dispatchEvent(new CustomEvent('decor-drag-move', {
-      detail: { item, clientX, clientY }
-    }));
+    window.dispatchEvent(
+      new CustomEvent('decor-drag-move', {
+        detail: { item, clientX, clientY }
+      })
+    );
   }
 
   public get touchGhostItem(): DecorItem | null {
