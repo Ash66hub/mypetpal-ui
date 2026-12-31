@@ -37,7 +37,7 @@ import { LayoutSaver, RoomLayoutSaverService } from './services/layout-saver';
 import { slideStep } from './grid/collision';
 import { Placement } from './grid/grid-types';
 import { RoomLayout, readLayout } from './grid/legacy-layout';
-import { Occupancy, OccupancyOptions, snap } from './grid/placement';
+import { Occupancy, OccupancyOptions, claims, snap } from './grid/placement';
 import {
   isOnFloor,
   petAtFoot,
@@ -2430,6 +2430,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   private selectDecor(entry: PlacedDecor): void {
     if (!this.scene || !this.decorEditor || this.isFloorTransitioning) return;
+    if (entry.stairwell) {
+      // It is the ground-floor stairs seen from above; moving or turning it here would move those.
+      this.showToast('Go to the ground floor to change the stairs.');
+      return;
+    }
     this.decorEditor.select(entry);
     this.decorToolbox ??= this.decorManagerService.setupDecorToolbox(
       this.scene,
@@ -2696,22 +2701,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     );
     const floor2Options: OccupancyOptions | undefined = stairs
       ? {
+          // The stairwell takes up the same cells upstairs, and its entry must stay clear.
           reservedKeys: [
-            ...stairsWalkwayClaims(stairs, 2),
-            ...new Set(
-              // Reserve the stairwell footprint on Floor 2 during legacy conversion too.
-              (() => {
-                const occ = new Occupancy([stairs]);
-                const keys: string[] = [];
-                for (let u = 1; u < 56; u += 2) {
-                  for (let v = 1; v < 52; v += 2) {
-                    const k = `${u},${v}`;
-                    if (!occ.areKeysClear([k])) keys.push(k);
-                  }
-                }
-                return keys;
-              })()
-            )
+            ...claims(stairs),
+            ...stairsWalkwayClaims(stairs, 2)
           ]
         }
       : undefined;

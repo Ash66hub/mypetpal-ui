@@ -370,6 +370,22 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
     expect(showSpy).toHaveBeenCalledWith(pendingRows);
   });
 
+  it('will not select the stairwell upstairs, since moving it would move the real stairs', () => {
+    const select = jasmine.createSpy('select');
+    const toast = spyOn(game, 'showToast');
+    game.decorEditor = { select };
+
+    game.selectDecor({ stairwell: true, item: stairsItem, placement: {} });
+
+    expect(select).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(
+      'Go to the ground floor to change the stairs.'
+    );
+
+    game.selectDecor({ item: { id: 'f11' }, placement: { decorId: 'f11' } });
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
   it('blocks R rotation and movement behind an open minigame (M5)', () => {
     const rotateSpy = jasmine.createSpy('rotate');
     game.decorEditor = {

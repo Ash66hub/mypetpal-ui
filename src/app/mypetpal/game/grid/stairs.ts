@@ -15,6 +15,8 @@ const CLIMB: Record<Rotation, GridPoint> = {
 
 const HEAD_ON = 0.45;
 
+export { CLIMB as STAIRS_CLIMB };
+
 export function isStairsId(decorId: string): boolean {
   return decorId === FLOOR2_STAIRS_ID;
 }
@@ -72,17 +74,19 @@ export function isNearStairsEntry(
   const [a, b, c, d] = footprintBox(stairs);
   const sign = floor === 1 ? -1 : 1;
   const climb = CLIMB[stairs.rotation];
-  const edgeU = climb.u !== 0 ? (sign < 0 ? a : c) : null;
-  const edgeV = climb.v !== 0 ? (sign < 0 ? b : d) : null;
-  if (edgeU !== null) {
+  const dirU = sign * climb.u;
+  const dirV = sign * climb.v;
+  if (dirU !== 0) {
+    const edgeU = dirU < 0 ? a : c;
     return (
       Math.abs(foot.u - edgeU) <= PET_RADIUS + margin &&
       foot.v >= b - PET_RADIUS - margin &&
       foot.v <= d + PET_RADIUS + margin
     );
   }
+  const edgeV = dirV < 0 ? b : d;
   return (
-    Math.abs(foot.v - edgeV!) <= PET_RADIUS + margin &&
+    Math.abs(foot.v - edgeV) <= PET_RADIUS + margin &&
     foot.u >= a - PET_RADIUS - margin &&
     foot.u <= c + PET_RADIUS + margin
   );

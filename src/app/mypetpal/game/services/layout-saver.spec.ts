@@ -3,6 +3,7 @@ import { LayoutSaver } from './layout-saver';
 
 describe('LayoutSaver', () => {
   let requests: Array<{ rows: any[]; done: Subject<void> }>;
+  let sentRevisions: number[];
   let saved: jasmine.Spy;
   let failed: jasmine.Spy;
   let idle: jasmine.Spy;
@@ -14,11 +15,13 @@ describe('LayoutSaver', () => {
   beforeEach(() => {
     jasmine.clock().install();
     requests = [];
+    sentRevisions = [];
     saved = jasmine.createSpy('saved');
     failed = jasmine.createSpy('failed');
     idle = jasmine.createSpy('idle');
     saver = new LayoutSaver(
-      ({ rows }) => {
+      ({ rows, revision }) => {
+        sentRevisions.push(revision!);
         const done = new Subject<void>();
         requests.push({ rows, done });
         return done;
@@ -83,6 +86,40 @@ describe('LayoutSaver', () => {
     expect(saver.isBusy).toBeFalse();
     // Keeps unsaved layout available until next save succeeds
     expect(saver.latestPending(1)).toEqual(layout(5));
+  });
+
+  it('retries with the same revision, so the server still ranks it correctly', () => {
+    saver.save(1, layout(3));
+    jasmine.clock().tick(2200);
+    expect(sentRevisions.length).toBe(2);
+    expect(sentRevisions[1]).toBe(sentRevisions[0]);
+  });
+
+  it('numbers every save so the server can drop a stale one', () => {
+    saver.save(1, layout(1));
+    saver.save(1, layout(2));
+    saver.save(1, layout(3));
+    requests[0].done.complete();
+    expect(sentRevisions.length).toBe(2);
+    expect(sentRevisions[1]).toBeGreaterThan(sentRevisions[0]);
+    expect(sentRevisions.every(n => Number.isFinite(n))).toBeTrue();
+  });
+
+  it('treats a 409 as "a newer layout is already saved": no retry, no error', () => {
+    saver.save(1, layout(1));
+    requests[0].done.error({ status: 409 });
+    jasmine.clock().tick(5000);
+    expect(requests.length).toBe(1);
+    expect(failed).not.toHaveBeenCalled();
+    expect(saver.isBusy).toBeFalse();
+    expect(saver.latestPending(1)).toBeNull();
+  });
+
+  it('does not treat other errors as superseded', () => {
+    saver.save(1, layout(1));
+    requests[0].done.error({ status: 500 });
+    jasmine.clock().tick(300);
+    expect(requests.length).toBe(2);
   });
 
   it('exposes the newest pending layout and flushes it on unload during a slow save (B2 & B3)', () => {

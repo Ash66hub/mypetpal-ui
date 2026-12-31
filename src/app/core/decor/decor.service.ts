@@ -6,6 +6,7 @@ import { DebugService } from '../debug/debug.service';
 
 export const FLOOR2_STAIRS_ID = 'f105';
 const OPEN_DOORWAY_ID = 'w11';
+const KEEPALIVE_LIMIT = 60_000;
 
 export function isRugItem(item?: DecorItem | null): boolean {
   if (!item) return false;
@@ -541,16 +542,24 @@ export class DecorService {
 
   public saveDecor(
     userId: number,
-    instances: DecorInstance[]
+    instances: DecorInstance[],
+    revision?: number
   ): Observable<void> {
-    return this.http.post<void>(`${this.apiUrl}?userId=${userId}`, instances);
+    const headers =
+      revision === undefined
+        ? undefined
+        : { 'X-Layout-Revision': String(revision) };
+    return this.http.post<void>(`${this.apiUrl}?userId=${userId}`, instances, {
+      headers
+    });
   }
 
   /** Best-effort unload flush so pending saves survive tab reload or close during slow cold starts. */
   public flushDecorKeepalive(
     userId: number,
     instances: DecorInstance[],
-    token?: string | null
+    token?: string | null,
+    revision?: number
   ): void {
     if (typeof fetch !== 'function') return;
     const headers: Record<string, string> = {
@@ -559,12 +568,17 @@ export class DecorService {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
+    if (revision !== undefined) {
+      headers['X-Layout-Revision'] = String(revision);
+    }
+    const body = JSON.stringify(instances);
     try {
       void fetch(`${this.apiUrl}?userId=${userId}`, {
         method: 'POST',
         headers,
-        body: JSON.stringify(instances),
-        keepalive: true
+        body,
+        // Browsers refuse keepalive bodies over 64 KB; a plain request is still worth trying.
+        keepalive: body.length < KEEPALIVE_LIMIT
       }).catch(() => {});
     } catch {
       // Ignore unload network errors

@@ -10,6 +10,8 @@ export interface PendingLayoutSave {
   userId: number;
   rows: DecorInstance[];
   attempts?: number;
+  /** Rises with every edit, so the server can ignore an older save that arrives late. */
+  revision?: number;
 }
 
 export interface LayoutSaverOptions {
@@ -19,6 +21,8 @@ export interface LayoutSaverOptions {
   maxRetries?: number;
   /** Delay before an automatic retry, in ms. */
   retryDelayMs?: number;
+  /** True if the server refused this save because a newer one was already applied. */
+  isSuperseded?: (error: unknown) => boolean;
 }
 
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -41,6 +45,8 @@ export class LayoutSaver {
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly retryDelayMs: number;
+  private readonly isSuperseded: (error: unknown) => boolean;
+  private lastRevision = 0;
 
   constructor(
     private readonly send: (pending: PendingLayoutSave) => Observable<void>,
@@ -52,6 +58,9 @@ export class LayoutSaver {
     this.timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = options?.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.retryDelayMs = options?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+    this.isSuperseded =
+      options?.isSuperseded ??
+      (error => (error as { status?: number } | null)?.status === 409);
   }
 
   get isBusy(): boolean {
@@ -87,7 +96,8 @@ export class LayoutSaver {
   save(userId: number, rows: DecorInstance[]): void {
     this.clearRetryTimer();
     this.unsaved = null;
-    this.waiting = { userId, rows, attempts: 0 };
+    this.lastRevision = Math.max(Date.now(), this.lastRevision + 1);
+    this.waiting = { userId, rows, attempts: 0, revision: this.lastRevision };
     if (!this.inFlight) this.next();
   }
 
@@ -149,6 +159,14 @@ export class LayoutSaver {
   }
 
   private handleFailure(pending: PendingLayoutSave, error: unknown): void {
+    // The server already holds something newer than this layout, so there is nothing to retry.
+    if (this.isSuperseded(error)) {
+      this.inFlight = null;
+      this.unsaved = null;
+      this.next();
+      return;
+    }
+
     // If a newer save arrived while this one was in flight, send the newer one straight away.
     if (this.waiting) {
       this.next();
@@ -215,19 +233,18 @@ export class RoomLayoutSaverService {
     @Optional() private readonly loginStreamService?: LoginStreamService
   ) {
     this.saver = new LayoutSaver(
-      ({ userId, rows }) => this.decorService.saveDecor(userId, rows),
+      ({ userId, rows, revision }) =>
+        this.decorService.saveDecor(userId, rows, revision),
       pending => this.savedListeners.forEach(fn => fn(pending)),
       error => this.failedListeners.forEach(fn => fn(error)),
       () => this.idleListeners.forEach(fn => fn())
     );
 
     if (typeof window !== 'undefined') {
+      // Flush once, on pagehide. Flushing on beforeunload as well would send it twice.
       window.addEventListener('pagehide', () => this.flushOnUnload());
       window.addEventListener('beforeunload', event => {
-        if (this.saver.isBusy) {
-          this.flushOnUnload();
-          event.preventDefault();
-        }
+        if (this.saver.isBusy) event.preventDefault();
       });
     }
   }
@@ -265,8 +282,8 @@ export class RoomLayoutSaverService {
 
   flushOnUnload(): void {
     const token = this.loginStreamService?.getToken?.() ?? null;
-    this.saver.flushPending(({ userId, rows }) => {
-      this.decorService.flushDecorKeepalive(userId, rows, token);
+    this.saver.flushPending(({ userId, rows, revision }) => {
+      this.decorService.flushDecorKeepalive(userId, rows, token, revision);
     });
   }
 }
