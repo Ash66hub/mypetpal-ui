@@ -37,17 +37,18 @@
   </button>
   <button type="button" (click)="onZoomIn()" aria-label="Zoom in" title="Zoom In">+</button>
   <button type="button" (click)="onZoomOut()" aria-label="Zoom out" title="Zoom Out">-</button>
-  @if (isOutside) {
-    <button
-      type="button"
-      class="go-home"
-      (click)="onGoHome()"
-      aria-label="Go back inside"
-      title="Go back inside">
-      <span aria-hidden="true">🏠</span>
-    </button>
-  }
 </div>
+
+@if (isOutside) {
+  <button
+    type="button"
+    class="go-home"
+    (click)="onGoHome()"
+    aria-label="Go back inside"
+    title="Go back inside">
+    <span aria-hidden="true">🏠</span>
+  </button>
+}
 
 @if (!isHomeViewMode) {
   <div class="mobile-joystick-container">
