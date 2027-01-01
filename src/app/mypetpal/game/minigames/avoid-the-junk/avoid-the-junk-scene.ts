@@ -134,9 +134,10 @@ export class AvoidTheJunkScene extends Phaser.Scene {
 
     // UI
     this.scoreText = this.add.text(20, 20, this.scoreLabel(), {
-      fontSize: '18px',
+      fontSize: '20px',
+      fontStyle: '800',
       color: '#ffffff',
-      fontFamily: '"Press Start 2P"',
+      fontFamily: "'Nunito', 'Trebuchet MS', sans-serif",
       stroke: '#000000',
       strokeThickness: 4
     }).setDepth(100);
@@ -147,10 +148,11 @@ export class AvoidTheJunkScene extends Phaser.Scene {
 
     this.setupMusic();
 
-    const instr = this.add.text(this.gameWidth / 2, this.gameHeight - 40, 'DODGE THE JUNK | DRAG OR TAP TO MOVE', {
-      fontSize: '12px',
-      color: '#94a3b8',
-      fontFamily: '"Press Start 2P"'
+    const instr = this.add.text(this.gameWidth / 2, this.gameHeight - 40, 'Dodge the junk  |  Drag or tap to move', {
+      fontSize: '18px',
+      fontStyle: '700',
+      color: '#c9c5aa',
+      fontFamily: "'Nunito', 'Trebuchet MS', sans-serif"
     }).setOrigin(0.5).setDepth(100);
 
     this.time.delayedCall(4000, () => {
@@ -403,9 +405,9 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     let yPos = this.gameHeight / 2 - 120;
 
     this.add.text(this.gameWidth / 2, yPos, won ? 'YOU WIN!' : 'GAME OVER', {
-      fontSize: '42px',
+      fontSize: '36px',
       color: won ? '#4ade80' : '#ef4444',
-      fontFamily: '"Press Start 2P"',
+      fontFamily: "'Press Start 2P', monospace",
       stroke: '#000000',
       strokeThickness: 8
     }).setOrigin(0.5).setDepth(201);
@@ -413,9 +415,10 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     yPos += 80;
 
     this.add.text(this.gameWidth / 2, yPos, `Score: ${this.score}`, {
-      fontSize: '18px',
-      color: '#ffffff',
-      fontFamily: '"Press Start 2P"'
+      fontSize: '24px',
+      fontStyle: '700',
+      color: '#f8f3dc',
+      fontFamily: "'Nunito', 'Trebuchet MS', sans-serif"
     }).setOrigin(0.5).setDepth(201);
 
     yPos += 45;
@@ -424,7 +427,7 @@ export class AvoidTheJunkScene extends Phaser.Scene {
       const newHiText = this.add.text(this.gameWidth / 2, yPos, '★ NEW HIGH SCORE! ★', {
         fontSize: '14px',
         color: '#fbbf24',
-        fontFamily: '"Press Start 2P"',
+        fontFamily: "'Press Start 2P', monospace",
         stroke: '#000000',
         strokeThickness: 4
       }).setOrigin(0.5).setDepth(201);
@@ -439,18 +442,20 @@ export class AvoidTheJunkScene extends Phaser.Scene {
       });
     } else {
       this.add.text(this.gameWidth / 2, yPos, `Best: ${highScore}`, {
-        fontSize: '12px',
-        color: '#94a3b8',
-        fontFamily: '"Press Start 2P"'
+        fontSize: '18px',
+        fontStyle: '600',
+        color: '#c9c5aa',
+        fontFamily: "'Nunito', 'Trebuchet MS', sans-serif"
       }).setOrigin(0.5).setDepth(201);
     }
 
     yPos += 50;
 
-    this.add.text(this.gameWidth / 2, yPos, `EXP EARNED: ${finalExp}`, {
-      fontSize: '20px',
+    this.add.text(this.gameWidth / 2, yPos, `EXP Earned: ${finalExp}`, {
+      fontSize: '24px',
+      fontStyle: '800',
       color: '#10b981',
-      fontFamily: '"Press Start 2P"',
+      fontFamily: "'Nunito', 'Trebuchet MS', sans-serif",
       stroke: '#000000',
       strokeThickness: 5
     }).setOrigin(0.5).setDepth(201);
@@ -459,10 +464,11 @@ export class AvoidTheJunkScene extends Phaser.Scene {
 
     if (won) {
       const continueBtn = this.add.text(this.gameWidth / 2, yPos, 'CONTINUE', {
-        fontSize: '28px',
+        fontSize: '18px',
+        fontFamily: "'Press Start 2P', monospace",
         color: '#ffffff',
         backgroundColor: '#10b981',
-        padding: { x: 30, y: 15 }
+        padding: { x: 28, y: 16 }
       }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setDepth(201);
 
       continueBtn.on('pointerdown', () => this.exit(true));
@@ -470,10 +476,11 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     }
 
     const restartBtn = this.add.text(this.gameWidth / 2, yPos, 'PLAY AGAIN', {
-      fontSize: '28px',
+      fontSize: '18px',
+      fontFamily: "'Press Start 2P', monospace",
       color: '#ffffff',
       backgroundColor: '#3b82f6',
-      padding: { x: 30, y: 15 }
+      padding: { x: 28, y: 16 }
     }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setDepth(201);
 
     restartBtn.on('pointerdown', () => this.scene.restart());
@@ -481,8 +488,10 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     yPos += 80;
 
     const closeBtn = this.add.text(this.gameWidth / 2, yPos, 'EXIT GAME', {
-      fontSize: '20px',
-      color: '#94a3b8'
+      fontSize: '18px',
+      fontStyle: '700',
+      fontFamily: "'Nunito', 'Trebuchet MS', sans-serif",
+      color: '#c9c5aa'
     }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setDepth(201);
 
     closeBtn.on('pointerdown', () => {

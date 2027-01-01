@@ -641,6 +641,15 @@
         left: -32px;
         box-shadow: -6px 0 18px rgba(124, 58, 237, 0.2);
     }
+
+    .toggle-chevron {
+        display: block;
+        transition: transform 0.25s ease;
+
+        &.expanded {
+            transform: rotate(180deg);
+        }
+    }
 }
 
 @keyframes slideDown {

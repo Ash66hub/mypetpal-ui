@@ -106,7 +106,7 @@ const SHADOW_DEPTH_GAP = 0.00002;
 const STAIRS_REARM_CELLS = 0.42;
 const HOUSE_SCENE_KEY = 'GameScene';
 /** The overworld starts at this zoom, and it's also as far out as it goes. */
-const WORLD_DEFAULT_ZOOM = 5;
+const WORLD_DEFAULT_ZOOM = 6;
 const WORLD_MIN_ZOOM = WORLD_DEFAULT_ZOOM;
 const WORLD_MAX_ZOOM = 8;
 const WORLD_ZOOM_STEP = 0.5;
@@ -287,7 +287,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private readonly restIconOffsetY = 10;
   private readonly minZoomLevel = 2;
   private readonly maxZoomLevel = 12;
-  private readonly defaultZoomLevel = 6.0;
+  private readonly defaultZoomLevel = 7.0;
   private isPinchZooming = false;
   private pinchStartDistance = 0;
   private pinchStartZoom = 1;

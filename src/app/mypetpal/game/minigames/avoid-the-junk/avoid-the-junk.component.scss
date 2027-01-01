@@ -37,9 +37,9 @@
 
       h2 {
         margin: 0;
-        font-family: "Press Start 2P", cursive;
-        font-size: 1.1rem;
-        letter-spacing: 0;
+        font-family: var(--retro-font-display);
+        font-size: 1rem;
+        letter-spacing: 0.02em;
         background: linear-gradient(90deg, #4ecca3, #45b08c);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
