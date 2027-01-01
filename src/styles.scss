@@ -39,6 +39,8 @@ mat-icon,
 	white-space: nowrap;
 	word-wrap: normal;
 	direction: ltr;
+	font-feature-settings: 'liga' 1;
+	font-variant-ligatures: normal;
 	-webkit-font-smoothing: antialiased;
 }
 

@@ -2,7 +2,7 @@
   <div class="content-container mat-elevation-z8">
     <div class="header">
       <button mat-icon-button (click)="goBack()" title="Back to Game">
-        <mat-icon>arrow_back</mat-icon>
+        <mat-icon svgIcon="arrow_back"></mat-icon>
       </button>
       <h2>My Account</h2>
     </div>
@@ -30,7 +30,7 @@
             title="Change profile picture"
             aria-label="Change profile picture"
             (click)="profilePictureInput.click()">
-            <mat-icon>photo_camera</mat-icon>
+            <mat-icon svgIcon="photo_camera"></mat-icon>
           </button>
 
           <input
@@ -74,12 +74,13 @@
               musicEnabled ? 'Turn music off' : 'Turn music on'
             "
             (click)="onToggleInGameMusic(!musicEnabled)">
-            <mat-icon>{{ musicEnabled ? 'volume_up' : 'volume_off' }}</mat-icon>
+            <mat-icon
+              [svgIcon]="musicEnabled ? 'volume_up' : 'volume_off'"></mat-icon>
           </button>
         </div>
 
         <div class="music-volume-row">
-          <mat-icon aria-hidden="true">volume_down</mat-icon>
+          <mat-icon aria-hidden="true" svgIcon="volume_down"></mat-icon>
           <input
             class="music-volume-slider"
             type="range"
@@ -94,7 +95,7 @@
             (change)="
               onMusicVolumeChanged($any($event.target).valueAsNumber)
             " />
-          <mat-icon aria-hidden="true">volume_up</mat-icon>
+          <mat-icon aria-hidden="true" svgIcon="volume_up"></mat-icon>
         </div>
 
         <div class="music-volume-value">
@@ -118,7 +119,7 @@
               mat-stroked-button
               type="button"
               (click)="onInstallApp()">
-              <mat-icon>install_mobile</mat-icon>
+              <mat-icon svgIcon="install_mobile"></mat-icon>
               Install
             </button>
           </div>
@@ -152,9 +153,10 @@
               matSuffix
               (click)="hideOldPassword = !hideOldPassword"
               type="button">
-              <mat-icon>{{
-                hideOldPassword ? 'visibility_off' : 'visibility'
-              }}</mat-icon>
+              <mat-icon
+                [svgIcon]="
+                  hideOldPassword ? 'visibility_off' : 'visibility'
+                "></mat-icon>
             </button>
             @if (passwordForm.get('oldPassword')?.hasError('required')) {
               <mat-error>Required</mat-error>
@@ -174,9 +176,10 @@
             matSuffix
             (click)="hideNewPassword = !hideNewPassword"
             type="button">
-            <mat-icon>{{
-              hideNewPassword ? 'visibility_off' : 'visibility'
-            }}</mat-icon>
+            <mat-icon
+              [svgIcon]="
+                hideNewPassword ? 'visibility_off' : 'visibility'
+              "></mat-icon>
           </button>
           @if (passwordForm.get('newPassword')?.hasError('minlength')) {
             <mat-error>Must be at least 12 characters</mat-error>
@@ -198,9 +201,10 @@
             matSuffix
             (click)="hideConfirmPassword = !hideConfirmPassword"
             type="button">
-            <mat-icon>{{
-              hideConfirmPassword ? 'visibility_off' : 'visibility'
-            }}</mat-icon>
+            <mat-icon
+              [svgIcon]="
+                hideConfirmPassword ? 'visibility_off' : 'visibility'
+              "></mat-icon>
           </button>
           @if (passwordForm.hasError('mismatch')) {
             <mat-error>Passwords do not match</mat-error>

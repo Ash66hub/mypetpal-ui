@@ -20,18 +20,18 @@ import { DebugService } from '../../core/debug/debug.service';
             href="https://github.com/Ash66hub"
             target="_blank"
             rel="noreferrer noopener">
-            <mat-icon>code</mat-icon>
+            <mat-icon svgIcon="code"></mat-icon>
             <span>GitHub</span>
           </a>
           <a href="mailto:hi@aswanth.net">
-            <mat-icon>mail</mat-icon>
+            <mat-icon svgIcon="mail"></mat-icon>
             <span>Email</span>
           </a>
           <a
             href="https://www.linkedin.com/in/aswanth-hb/"
             target="_blank"
             rel="noreferrer noopener">
-            <mat-icon>work</mat-icon>
+            <mat-icon svgIcon="work"></mat-icon>
             <span>LinkedIn</span>
           </a>
         </div>

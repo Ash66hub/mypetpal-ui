@@ -1,4 +1,11 @@
-import { isDevMode, NgModule } from '@angular/core';
+import {
+  inject,
+  isDevMode,
+  NgModule,
+  provideAppInitializer
+} from '@angular/core';
+import { MatIconRegistry } from '@angular/material/icon';
+import { DomSanitizer } from '@angular/platform-browser';
 import { provideServiceWorker } from '@angular/service-worker';
 import { AppComponent } from './app.component';
 import { BrowserModule } from '@angular/platform-browser';
@@ -11,6 +18,7 @@ import { httpInterceptor } from './core/authentication/http-intercept.intercepto
 import { ToastrModule } from 'ngx-toastr';
 import { SnackbarToastComponent } from './shared/snackbar/snackbar-toast.component';
 import { SharedModule } from './shared/shared.module';
+import { registerAppIcons } from './shared/icons/app-icons';
 
 @NgModule({
   declarations: [AppComponent],
@@ -33,6 +41,9 @@ import { SharedModule } from './shared/shared.module';
   providers: [
     provideAnimationsAsync(),
     provideHttpClient(withInterceptors([httpInterceptor])),
+    provideAppInitializer(() => {
+      registerAppIcons(inject(MatIconRegistry), inject(DomSanitizer));
+    }),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000'

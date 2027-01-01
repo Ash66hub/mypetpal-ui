@@ -65,9 +65,10 @@
                   matSuffix
                   (click)="hidePassword = !hidePassword"
                   type="button">
-                  <mat-icon>{{
-                    hidePassword ? 'visibility_off' : 'visibility'
-                  }}</mat-icon>
+                  <mat-icon
+                    [svgIcon]="
+                      hidePassword ? 'visibility_off' : 'visibility'
+                    "></mat-icon>
                 </button>
                 @if (loginForm.get('password')?.invalid) {
                   <mat-error>Please enter a valid password.</mat-error>
@@ -207,9 +208,10 @@
                   matSuffix
                   (click)="hideResetPassword = !hideResetPassword"
                   type="button">
-                  <mat-icon>{{
-                    hideResetPassword ? 'visibility_off' : 'visibility'
-                  }}</mat-icon>
+                  <mat-icon
+                    [svgIcon]="
+                      hideResetPassword ? 'visibility_off' : 'visibility'
+                    "></mat-icon>
                 </button>
                 @if (
                   forgotPasswordResetForm.get('password')?.hasError('minlength')
@@ -331,9 +333,10 @@
                   matSuffix
                   (click)="hidePassword = !hidePassword"
                   type="button">
-                  <mat-icon>{{
-                    hidePassword ? 'visibility_off' : 'visibility'
-                  }}</mat-icon>
+                  <mat-icon
+                    [svgIcon]="
+                      hidePassword ? 'visibility_off' : 'visibility'
+                    "></mat-icon>
                 </button>
                 @if (signUpForm.get('password')?.hasError('minlength')) {
                   <mat-error
