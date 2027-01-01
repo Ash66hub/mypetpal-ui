@@ -26,7 +26,7 @@ import { PwaInstallService } from '../../core/pwa/pwa-install.service';
             Install
           </button>
           <button type="button" class="btn-close" (click)="close()">
-            Maybe later
+            Close
           </button>
         } @else {
           <button type="button" class="btn-close" (click)="close()">

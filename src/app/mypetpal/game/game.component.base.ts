@@ -3968,7 +3968,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     let ownerFloor: 1 | 2 = 1;
 
     const roomOwnerNumericId = parseInt(ownerId, 10);
-    if (!Number.isNaN(roomOwnerNumericId)) {
+    const isOwnRoom = localStorage.getItem('userId') === ownerId;
+    if (isOwnRoom && !Number.isNaN(roomOwnerNumericId)) {
       try {
         const settings = await this.userSettingsService
           .getSettings(roomOwnerNumericId)
