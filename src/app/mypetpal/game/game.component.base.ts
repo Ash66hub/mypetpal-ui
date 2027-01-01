@@ -1943,7 +1943,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (!this.kickToolbox) {
       const kickText = scene.add
         .text(0, 0, 'Kick out', {
-          fontFamily: "'Quicksand', sans-serif",
+          fontFamily: "'Nunito', 'Trebuchet MS', sans-serif",
+          fontStyle: '700',
           fontSize: '32px',
           color: '#ffffff',
           backgroundColor: '#ef4444',

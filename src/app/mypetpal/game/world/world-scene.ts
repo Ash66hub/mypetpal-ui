@@ -779,7 +779,7 @@ export class WorldScene extends Phaser.Scene {
   ): Phaser.GameObjects.Text {
     return this.add
       .text(0, 0, text, {
-        fontFamily: "'Press Start 2P', 'Quicksand', sans-serif",
+        fontFamily: "'Press Start 2P', monospace",
         fontSize: `${size}px`,
         color
       })

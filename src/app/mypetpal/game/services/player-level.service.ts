@@ -180,8 +180,8 @@ export class PlayerLevelService {
 
     const levelText = scene.add
       .text(startX, startY - 30, `LEVEL ${newLevel}!`, {
-        fontFamily: "'Quicksand', sans-serif",
-        fontSize: '32px',
+        fontFamily: "'Press Start 2P', monospace",
+        fontSize: '24px',
         color: '#fff6c7',
         stroke: '#7a5b00',
         strokeThickness: 6

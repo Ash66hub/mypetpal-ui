@@ -313,7 +313,8 @@ export class RoomMultiplayerService {
 
     const hoverText = scene.add
       .text(x, y + 24, this.getRemoteHoverLabelText(userId, visitorName), {
-        fontFamily: "'Quicksand', sans-serif",
+        fontFamily: "'Nunito', 'Trebuchet MS', sans-serif",
+        fontStyle: '700',
         fontSize: '32px',
         color: '#ffffff',
         backgroundColor: 'rgba(0,0,0,0.5)',
