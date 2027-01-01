@@ -9,10 +9,12 @@ export class AvoidTheJunkScene extends Phaser.Scene {
   private scoreText: Phaser.GameObjects.Text | null = null;
   
   private isGameOver = false;
+  private hasReachedTarget = false;
   private petSpritePath: string = 'assets/GoldenRetriever_spritesheet.png';
   private musicVolume: number = 0.5;
   private startMuted: boolean = false;
   private loadedHighScore: number = 0;
+  private targetScore: number | null = null;
   private gameWidth = 0;
   private gameHeight = 0;
 
@@ -26,7 +28,7 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     super({ key: 'AvoidTheJunkScene' });
   }
 
-  init(data: { petSprite: string, musicVolume?: number, isMuted?: boolean, highScore?: number }) {
+  init(data: { petSprite: string, musicVolume?: number, isMuted?: boolean, highScore?: number, targetScore?: number | null }) {
     if (data.petSprite) {
       this.petSpritePath = `assets/${data.petSprite}`;
     }
@@ -39,8 +41,10 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     if (data.highScore !== undefined) {
       this.loadedHighScore = data.highScore;
     }
+    this.targetScore = data.targetScore ?? null;
     this.score = 0;
     this.isGameOver = false;
+    this.hasReachedTarget = false;
     this.spawnTimerCount = 0;
     this.currentSpawnDelay = 1000;
   }
@@ -129,7 +133,7 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     this.goodFoodGroup = this.physics.add.group();
 
     // UI
-    this.scoreText = this.add.text(20, 20, 'Score: 0', {
+    this.scoreText = this.add.text(20, 20, this.scoreLabel(), {
       fontSize: '18px',
       color: '#ffffff',
       fontFamily: '"Press Start 2P"',
@@ -141,7 +145,27 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     this.physics.add.overlap(this.pet, this.junkGroup, this.handleGameOver, undefined, this);
     this.physics.add.overlap(this.pet, this.goodFoodGroup, this.handleCollectGoodFood, undefined, this);
 
-    // Sound management
+    this.setupMusic();
+
+    const instr = this.add.text(this.gameWidth / 2, this.gameHeight - 40, 'DODGE THE JUNK | DRAG OR TAP TO MOVE', {
+      fontSize: '12px',
+      color: '#94a3b8',
+      fontFamily: '"Press Start 2P"'
+    }).setOrigin(0.5).setDepth(100);
+
+    this.time.delayedCall(4000, () => {
+      this.tweens.add({
+        targets: instr,
+        alpha: 0,
+        duration: 1000
+      });
+    });
+  }
+
+  private setupMusic() {
+    // The music comes from the internet. The game has to work without it.
+    if (!this.cache.audio.exists('bg_music')) return;
+
     const music = this.sound.add('bg_music', { 
       loop: true, 
       volume: this.startMuted ? 0 : this.musicVolume 
@@ -176,20 +200,6 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     // Stop music ONLY on scene shutdown (closing the game)
     this.events.on('shutdown', () => {
         this.sound.stopAll();
-    });
-
-    const instr = this.add.text(this.gameWidth / 2, this.gameHeight - 40, 'DODGE JUNK | DRAG OR TAP TO MOVE', {
-      fontSize: '12px',
-      color: '#94a3b8',
-      fontFamily: '"Press Start 2P"'
-    }).setOrigin(0.5).setDepth(100);
-    
-    this.time.delayedCall(4000, () => {
-      this.tweens.add({
-        targets: instr,
-        alpha: 0,
-        duration: 1000
-      });
     });
   }
 
@@ -228,8 +238,7 @@ export class AvoidTheJunkScene extends Phaser.Scene {
         child.destroy();
         if (!this.isGameOver) {
           // Reduced survival score from +10 to +3
-          this.score += 3;
-          this.scoreText?.setText(`Score: ${this.score}`);
+          this.addScore(3);
         }
       }
     });
@@ -293,8 +302,8 @@ export class AvoidTheJunkScene extends Phaser.Scene {
   private handleCollectGoodFood(pet: any, food: any) {
     food.destroy();
     const scoreGain = 100;
-    this.score += scoreGain;
-    this.scoreText?.setText(`Score: ${this.score}`);
+    this.addScore(scoreGain);
+    if (this.isGameOver) return;
 
     const txt = this.add.text(food.x, food.y, `+${scoreGain} Score`, {
       fontSize: '28px',
@@ -316,32 +325,86 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     this.time.delayedCall(200, () => this.pet?.clearTint());
   }
 
+  private scoreLabel(): string {
+    return this.targetScore
+      ? `Score: ${this.score}/${this.targetScore}`
+      : `Score: ${this.score}`;
+  }
+
+  private addScore(points: number): void {
+    if (this.isGameOver) return;
+    this.score += points;
+    this.scoreText?.setText(this.scoreLabel());
+    if (this.targetScore && this.score >= this.targetScore) {
+      this.winAndClose();
+    }
+  }
+
+  private winAndClose(): void {
+    if (this.isGameOver) return;
+    this.hasReachedTarget = true;
+    this.showEndScreen(true);
+  }
+
+  private exit(reachedTarget: boolean): void {
+    this.events.emit('game-exit', { reachedTarget });
+  }
+
+  private finishRound(): void {
+    if (this.expEarned() > 0 || this.hasReachedTarget) {
+      this.events.emit('round-finished', {
+        score: this.score,
+        reachedTarget: this.hasReachedTarget
+      });
+    }
+  }
+
+  /** The API gives the same amount, in MiniGameScoresController. */
+  private expEarned(): number {
+    return Math.min(200, Math.floor(this.score / 100) * 2);
+  }
+
+  /** Returns whether the score beat the player's best. */
+  private saveIfHighScore(): boolean {
+    if (this.score <= this.loadedHighScore) return false;
+    this.loadedHighScore = this.score;
+    this.events.emit('save-high-score', { score: this.score });
+    return true;
+  }
+
   private handleGameOver() {
     if (this.isGameOver) return;
+    if (this.targetScore) {
+      this.isGameOver = true;
+      this.physics.pause();
+      this.saveIfHighScore();
+      this.finishRound();
+      this.exit(false);
+      return;
+    }
+    this.showEndScreen(false);
+  }
+
+  private showEndScreen(won: boolean): void {
     this.isGameOver = true;
     this.physics.pause();
-    this.pet?.setTint(0xff4444);
+    this.pet?.setTint(won ? 0x4ade80 : 0xff4444);
 
     const bg = this.add.rectangle(this.gameWidth / 2, this.gameHeight / 2, this.gameWidth, this.gameHeight, 0x000000, 0.85);
     bg.setDepth(200);
 
-    const finalExp = Math.floor(this.score / 100) * 2;
+    const finalExp = this.expEarned();
+    this.finishRound();
 
     // High score logic (from DB)
-    const previousHigh = this.loadedHighScore;
-    const isNewHighScore = this.score > previousHigh;
-    const highScore = Math.max(this.score, previousHigh);
-    
-    if (isNewHighScore) {
-      this.loadedHighScore = this.score; // update local ref
-      this.events.emit('save-high-score', { score: this.score });
-    }
+    const isNewHighScore = this.saveIfHighScore();
+    const highScore = this.loadedHighScore;
 
     let yPos = this.gameHeight / 2 - 120;
 
-    this.add.text(this.gameWidth / 2, yPos, 'GAME OVER', {
+    this.add.text(this.gameWidth / 2, yPos, won ? 'YOU WIN!' : 'GAME OVER', {
       fontSize: '42px',
-      color: '#ef4444',
+      color: won ? '#4ade80' : '#ef4444',
       fontFamily: '"Press Start 2P"',
       stroke: '#000000',
       strokeThickness: 8
@@ -394,6 +457,18 @@ export class AvoidTheJunkScene extends Phaser.Scene {
 
     yPos += 80;
 
+    if (won) {
+      const continueBtn = this.add.text(this.gameWidth / 2, yPos, 'CONTINUE', {
+        fontSize: '28px',
+        color: '#ffffff',
+        backgroundColor: '#10b981',
+        padding: { x: 30, y: 15 }
+      }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setDepth(201);
+
+      continueBtn.on('pointerdown', () => this.exit(true));
+      return;
+    }
+
     const restartBtn = this.add.text(this.gameWidth / 2, yPos, 'PLAY AGAIN', {
       fontSize: '28px',
       color: '#ffffff',
@@ -411,7 +486,7 @@ export class AvoidTheJunkScene extends Phaser.Scene {
     }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setDepth(201);
 
     closeBtn.on('pointerdown', () => {
-      this.events.emit('game-exit', { score: this.score, exp: finalExp });
+      this.exit(false);
     });
   }
 }

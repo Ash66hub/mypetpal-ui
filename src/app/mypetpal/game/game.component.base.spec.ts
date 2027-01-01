@@ -6,6 +6,10 @@ import { FLOOR2_STAIRS_ID } from '../../core/decor/decor.service';
 import { HOUSE_EXIT, doormatArrival } from './grid/house-exit';
 import { petAtFoot } from './grid/room-projection';
 import { RoomLayoutSaverService } from './services/layout-saver';
+import { ProgressService } from '../../core/progress/progress.service';
+import { NEW_PROGRESS } from './progress/game-progress';
+import { WORLD_EVENTS, WORLD_SCENE_KEY } from './world/world-scene';
+import { HOME_WORLD } from './worlds/world-registry';
 import { GameComponentCore } from './game.component.base';
 
 const { FADE_OUT_COMPLETE, FADE_IN_COMPLETE } = Phaser.Cameras.Scene2D.Events;
@@ -43,6 +47,7 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
   let roomMultiplayer: any;
   let settingsService: any;
   let saverService: any;
+  let progressService: any;
   let cameraEvents: Record<string, () => void>;
 
   const fire = (event: string) => {
@@ -65,10 +70,17 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
       subscribe: () => () => {}
     };
 
+    progressService = {
+      progress: () => NEW_PROGRESS,
+      isReady: () => true,
+      advance: jasmine.createSpy('advance')
+    };
+
     TestBed.configureTestingModule({
       providers: [
         { provide: MatDialog, useValue: dialog },
-        { provide: RoomLayoutSaverService, useValue: saverService }
+        { provide: RoomLayoutSaverService, useValue: saverService },
+        { provide: ProgressService, useValue: progressService }
       ]
     });
 
@@ -231,7 +243,10 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
   });
 
   describe('the delayed settings save', () => {
-    beforeEach(() => jasmine.clock().install());
+    beforeEach(() => {
+      game.settings = {};
+      jasmine.clock().install();
+    });
     afterEach(() => jasmine.clock().uninstall());
 
     it('saves where the pet was, even if the scene has since changed', () => {
@@ -453,6 +468,7 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
         input: { keyboard: { enabled: true } },
         chatBubbles: [],
         getPet: () => worldPet,
+        getPetPosition: () => null,
         setJoystick() {}
       };
       game.game = {
@@ -494,7 +510,7 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
 
       expect(toastSpy).toHaveBeenCalledTimes(1);
       expect(toastSpy).toHaveBeenCalledWith(
-        "You can't go outside while another pet is in the house."
+        'Meadow unavailable while hosting.'
       );
       expect(game.isOutside).toBeFalse();
       expect(game.isWorldTransitioning).toBeFalse();
@@ -521,6 +537,258 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
       expect(startWorldSpy).toHaveBeenCalled();
     });
 
+    it('says how much EXP a mini-game gave, and owns up if it was not saved', async () => {
+      game.game.scene.resume = () => {};
+      const toastSpy = spyOn(game, 'showToast');
+      game.handleMinigameClosed({ exp: Promise.resolve(14) });
+      await flush();
+      expect(toastSpy).toHaveBeenCalledOnceWith('You earned 14 EXP!', '⭐');
+
+      toastSpy.calls.reset();
+      game.handleMinigameClosed({ exp: Promise.resolve(0) });
+      await flush();
+      expect(toastSpy).not.toHaveBeenCalled();
+
+      game.handleMinigameClosed({ exp: Promise.reject(new Error('offline')) });
+      await flush();
+      expect(toastSpy.calls.mostRecent().args[0]).toContain('Could not save');
+    });
+
+    describe('going back to where the pet was', () => {
+      const elsewhere = { ...HOME_WORLD, id: 'elsewhere' };
+      const place = { kind: 'world', world: elsewhere, x: 320, y: 480 };
+      const lastSaved = () =>
+        settingsService.saveSettings.calls.mostRecent().args[0];
+
+      beforeEach(() => {
+        game.settings = {};
+        localStorage.setItem('id', 'u1');
+        localStorage.removeItem('firstTimeTutorialPendingFor');
+        decorService.isRoomLoaded = Object.assign(() => true, { set() {} });
+        game.movePetsOutOfDecor = () => {};
+        game.applyTutorialStepFocus = () => {};
+        game.updateCameraFollow = () => {};
+        game.gameTutorialService.getHiddenSpotStyles = () => ({});
+        mockWorldScene.getPetPosition = () => ({ x: 200, y: 300 });
+        mockWorldScene.freeze = () => {};
+        mockWorldScene.sys = { isActive: () => true };
+        mockWorldScene.fadeOutThen = (_ms: number, done: () => void) => done();
+      });
+
+      afterEach(() => {
+        localStorage.removeItem('id');
+        localStorage.removeItem('firstTimeTutorialPendingFor');
+        localStorage.removeItem('firstTimeTutorialCompleted:u1');
+      });
+
+      it('knows where that was from the saved settings', () => {
+        game.settings = {
+          lastLocation: 'world',
+          lastWorldId: HOME_WORLD.id,
+          lastWorldX: 320,
+          lastWorldY: 480
+        };
+        expect(game.savedPlaceOutside()).toEqual({
+          kind: 'world',
+          world: HOME_WORLD,
+          x: 320,
+          y: 480
+        });
+        game.settings.lastWorldId = 'a-world-that-was-removed';
+        expect(game.savedPlaceOutside().world).toBe(HOME_WORLD);
+        game.settings.lastLocation = 'house';
+        expect(game.savedPlaceOutside()).toBeNull();
+      });
+
+      it('goes straight there once the house has loaded', () => {
+        game.isGameLoading = true;
+        game.placeToReturnTo = place;
+        game.finishRoomLoad();
+
+        const data = startWorldSpy.calls.mostRecent().args[1];
+        expect(data.world).toBe(elsewhere);
+        expect(data.spawn).toEqual(jasmine.objectContaining({ x: 320, y: 480 }));
+        expect(game.isOutside).toBeTrue();
+        expect(game.placeToReturnTo).toBeNull();
+      });
+
+      it('still saves that place while home is only showing for a moment', () => {
+        game.placeToReturnTo = place;
+        game.saveUserSettings(0);
+        expect(lastSaved()).toEqual(
+          jasmine.objectContaining({
+            lastLocation: 'world',
+            lastWorldId: 'elsewhere',
+            lastWorldX: 320,
+            lastWorldY: 480
+          })
+        );
+      });
+
+      it('stays in if another pet is visiting', () => {
+        spyOn(game, 'showToast');
+        game.isGameLoading = true;
+        game.placeToReturnTo = place;
+        game.remotePets.set('2', { x: 1000, y: 1000 } as any);
+        game.finishRoomLoad();
+
+        expect(game.isOutside).toBeFalse();
+        expect(game.isGameLoading).toBeFalse();
+        expect(game.placeToReturnTo).toBeNull();
+      });
+
+      it('comes home for the tutorial, then goes back', () => {
+        game.isGameLoading = false;
+        game.isOutside = true;
+        game.currentWorld = elsewhere;
+        game.onReplayTutorialRequested();
+        expect(game.isOutside).toBeFalse();
+        expect(game.showTutorial).toBeTrue();
+        fire(FADE_IN_COMPLETE);
+
+        game.completeTutorial();
+        fire(FADE_OUT_COMPLETE);
+        const data = startWorldSpy.calls.mostRecent().args[1];
+        expect(data.world).toBe(elsewhere);
+        expect(data.spawn).toEqual(jasmine.objectContaining({ x: 200, y: 300 }));
+      });
+
+      it('goes back upstairs if the tutorial was started there', () => {
+        game.isGameLoading = false;
+        const applyFloor = spyOn(game, 'applyFloor').and.callFake(
+          (floor: 1 | 2) => (game.currentFloor = floor)
+        );
+        game.currentFloor = 2;
+        game.onReplayTutorialRequested();
+        game.applyFloor(1);
+        game.completeTutorial();
+        expect(applyFloor.calls.mostRecent().args).toEqual([2]);
+        expect(startWorldSpy).not.toHaveBeenCalled();
+      });
+
+      it('waits for a mini-game to close before going', () => {
+        game.game.scene.resume = () => {};
+        game.isGameLoading = false;
+        game.placeToReturnTo = place;
+        game.activeMinigame = 'avoid-the-junk';
+        game.finishRoomLoad();
+        expect(game.placeToReturnTo).toBe(place);
+
+        game.handleMinigameClosed({ exp: Promise.resolve(0) });
+        fire(FADE_OUT_COMPLETE);
+        expect(startWorldSpy.calls.mostRecent().args[1].world).toBe(elsewhere);
+      });
+
+      it('starts a tutorial asked for during a cutscene once that is over', () => {
+        const toast = spyOn(game, 'showToast');
+        const handlers: Record<string, () => void> = {};
+        mockWorldScene.events = {
+          on: (event: string, handler: () => void) =>
+            (handlers[event] = handler)
+        };
+        game.bindWorldSceneEvents();
+        game.isGameLoading = false;
+        game.isOutside = true;
+        mockWorldScene.isInCutscene = true;
+        game.onReplayTutorialRequested();
+        expect(toast).toHaveBeenCalled();
+        expect(game.isOutside).toBeTrue();
+
+        mockWorldScene.isInCutscene = false;
+        handlers[WORLD_EVENTS.Ready]();
+        expect(game.showTutorial).toBeTrue();
+        expect(game.placeToReturnTo?.kind).toBe('world');
+      });
+
+      it('keeps a volume of 0, and leaves settings alone if they never loaded', () => {
+        game.settings = { musicVolume: 0, soundVolume: 0 };
+        game.saveUserSettings(0);
+        expect(lastSaved().musicVolume).toBe(0);
+        expect(lastSaved().soundVolume).toBe(0);
+
+        settingsService.saveSettings.calls.reset();
+        game.settings = null;
+        game.saveUserSettings(0);
+        expect(settingsService.saveSettings).not.toHaveBeenCalled();
+      });
+
+      it('remembers where the pet is in the house for a rebuilt game', () => {
+        game.dog.x = 1234;
+        game.dog.y = 987;
+        game.saveUserSettings(0);
+        expect(game.settings.lastPetX).toBe(1234);
+        expect(game.settings.lastPetY).toBe(987);
+      });
+
+      it('leaves a later stage that was reset, but stays put otherwise', () => {
+        const later = { ...elsewhere, story: { id: 'later' } };
+        game.isOutside = true;
+        game.currentWorld = later;
+        game.leaveResetWorld('another');
+        expect(game.placeToReturnTo).toBeNull();
+
+        game.leaveResetWorld('later');
+        game.saveUserSettings(0);
+        expect(lastSaved().lastWorldId).toBe(HOME_WORLD.id);
+
+        game.placeToReturnTo = null;
+        game.currentWorld = HOME_WORLD;
+        game.leaveResetWorld(HOME_WORLD.story!.id);
+        expect(game.placeToReturnTo).toBeNull();
+      });
+
+      it('saves the latest position as the page closes', () => {
+        settingsService.saveSettingsOnUnload = jasmine.createSpy('onUnload');
+        game.isOutside = true;
+        game.saveBeforeLeaving();
+        expect(
+          settingsService.saveSettingsOnUnload.calls.mostRecent().args[0]
+        ).toEqual(
+          jasmine.objectContaining({
+            lastLocation: 'world',
+            lastWorldX: 200,
+            lastWorldY: 300
+          })
+        );
+      });
+    });
+
+    describe("at a world's exit", () => {
+      const card = { icon: '', title: '', message: '', action: '' };
+
+      beforeEach(() => {
+        mockWorldScene.freeze = jasmine.createSpy('freeze');
+        mockWorldScene.fadeOutThen = (_ms: number, done: () => void) => done();
+        mockWorldScene.returnFromExit = jasmine.createSpy('returnFromExit');
+        game.isOutside = true;
+      });
+
+      it('goes on to the world it leads to', () => {
+        game.story.enter({
+          ...HOME_WORLD,
+          id: 'elsewhere',
+          exit: { leadsTo: HOME_WORLD.id, card }
+        });
+        game.story.reachExit();
+        game.leaveExit();
+
+        expect(game.story.exitCard()).toBeNull();
+        const [key, data] = startWorldSpy.calls.mostRecent().args;
+        expect(key).toBe(WORLD_SCENE_KEY);
+        expect(data.world).toBe(HOME_WORLD);
+        expect(game.isWorldTransitioning).toBeFalse();
+      });
+
+      it('comes back if it leads nowhere yet', () => {
+        game.story.enter({ ...HOME_WORLD, exit: { card } });
+        game.story.reachExit();
+        game.leaveExit();
+
+        expect(mockWorldScene.returnFromExit).toHaveBeenCalled();
+        expect(startWorldSpy).not.toHaveBeenCalled();
+      });
+    });
+
     it('aborts leaving mid-fade if another pet joins the house before fade-out completes', () => {
       const toastSpy = spyOn(game, 'showToast');
       const fadeInSpy = spyOn(game.scene.cameras.main, 'fadeIn');
@@ -536,7 +804,7 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
       expect(fadeInSpy).toHaveBeenCalled();
       expect(startWorldSpy).not.toHaveBeenCalled();
       expect(toastSpy).toHaveBeenCalledWith(
-        "You can't go outside while another pet is in the house."
+        'Meadow unavailable while hosting.'
       );
     });
 

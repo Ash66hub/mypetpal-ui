@@ -7,7 +7,7 @@
     [class.active]="activePanel === tab.id"
     [attr.aria-label]="tab.title"
     [attr.aria-expanded]="activePanel === tab.id"
-    (click)="onTabClick(tab.id)"
+    (click)="onTabClick(tab.id, $event)"
     [title]="tab.title">
     <span class="handle-icon" aria-hidden="true">{{ tab.icon }}</span>
   </button>

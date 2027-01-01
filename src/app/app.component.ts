@@ -1,4 +1,4 @@
-import { Component, effect, OnInit } from '@angular/core';
+import { Component, effect, OnInit, signal } from '@angular/core';
 import {
   NavigationCancel,
   NavigationEnd,
@@ -29,11 +29,11 @@ const LATE_FAILURE_WINDOW_MS = 30000;
 })
 export class AppComponent implements OnInit {
   isLoggedIn = false;
-  isLoginPage = true;
   isServerDown = false;
   isHealthChecking = true;
   isNavigating = false;
   private serverInfoDialog?: MatDialogRef<ServerInfoDialogComponent>;
+  private readonly isLoginPage = signal(false);
   private hasShownInstallDialog = false;
 
   constructor(
@@ -52,9 +52,12 @@ export class AppComponent implements OnInit {
     const refreshToken = localStorage.getItem('refreshToken');
     this.isLoggedIn = !!(token && userId && refreshToken);
 
-    // Show the install prompt once per page load until the app is installed.
+    // Offer to install the app each time someone comes to log in, but not to players who are still
+    // logged in. They can install it from their profile.
     effect(() => {
-      if (
+      if (!this.isLoginPage()) {
+        this.hasShownInstallDialog = false;
+      } else if (
         !this.hasShownInstallDialog &&
         this.pwaInstall.shouldShowInstallOption()
       ) {
@@ -134,8 +137,7 @@ export class AppComponent implements OnInit {
         this.isNavigating = true;
       } else if (event instanceof NavigationEnd) {
         this.isNavigating = false;
-        this.isLoginPage =
-          event.urlAfterRedirects === '/login' || event.url === '/login';
+        this.isLoginPage.set(/^\/login\b/.test(event.urlAfterRedirects));
       } else if (
         event instanceof NavigationCancel ||
         event instanceof NavigationError

@@ -4,6 +4,7 @@
       [petSprite]="getPetSpriteAsset()"
       [musicEnabled]="isMusicEnabled()"
       [musicVolume]="getMusicVolume()"
+      [targetScore]="story.challenge()?.targetScore ?? null"
       (gameClosed)="handleMinigameClosed($event)">
     </app-avoid-the-junk>
   }
@@ -22,7 +23,6 @@
   <app-game-hud
     [isGameLoading]="isGameLoading"
     [isSavingRoom]="isSavingRoom"
-    [toastMessage]="toastMessage"
     [isVisiting]="isVisiting"
     [visitingUsername]="visitingUsername"
     [isHomeViewMode]="isHomeViewMode"
@@ -48,20 +48,42 @@
     [hostingCount]="hostingCount"
     [currentVisitorIds]="currentVisitorIds"
     (returnHome)="returnHome()"
+    [bag]="bag()"
+    [recipes]="recipes()"
+    [making]="story.making()"
+    (make)="story.make($event)"
     (launchMinigame)="handleLaunchMinigame($event)">
   </app-game-side-panels>
 
 
-  <app-game-chat-controls
-    [isHomeViewMode]="isHomeViewMode"
-    [isOutside]="isOutside"
-    [roomOwnerId]="roomOwnerId"
-    [emojis]="emojis"
-    (returnHome)="returnHome()"
-    (talk)="talk($event)"
-    (inputFocus)="onInputFocus()"
-    (inputBlur)="onInputBlur()">
-  </app-game-chat-controls>
+  @if (isHomeViewMode || isRealtimeVisit || isHosting) {
+    <app-game-chat-controls
+      [isHomeViewMode]="isHomeViewMode"
+      [isOutside]="isOutside"
+      [roomOwnerId]="roomOwnerId"
+      [emojis]="emojis"
+      (returnHome)="returnHome()"
+      (talk)="talk($event)"
+      (inputFocus)="onInputFocus()"
+      (inputBlur)="onInputBlur()">
+    </app-game-chat-controls>
+  }
+
+  @if (story.dialogue(); as dialogue) {
+    <app-story-dialogue
+      [speaker]="dialogue.speaker"
+      [line]="dialogue.line"
+      [isLast]="dialogue.isLast"
+      (next)="story.continue()">
+    </app-story-dialogue>
+  }
+
+  @if (story.exitCard(); as card) {
+    <app-world-exit-card [card]="card" (closed)="leaveExit()">
+    </app-world-exit-card>
+  }
+
+  <app-game-toast [message]="toastMessage" [icon]="toastIcon"></app-game-toast>
 
   <app-game-tutorial-overlay
     [visible]="showTutorial"

@@ -48,9 +48,9 @@ export class GameTutorialService {
       target: 'meadow',
       title: 'Explore the Meadow',
       messageDesktop:
-        'Walk onto the front doormat whenever you want to head outside into the meadow! Stroll along the road, rustle through the tall grass, and say hi to neighborhood characters - then step back through the front door or tap the home button to return indoors.',
+        'Walk onto the front doormat whenever you want to head outside into the meadow! Stroll along the road, rustle through the tall grass, and say hi to your neighbors.',
       messageMobile:
-        'Guide your pet onto the front doormat whenever you want to head outside into the meadow! Stroll along the road, rustle through the tall grass, and say hi to neighborhood characters - then step back through the front door or tap the home button to return indoors.'
+        'Guide your pet onto the front doormat whenever you want to head outside into the meadow! Stroll along the road, rustle through the tall grass, and say hi to neighbors.'
     }
   ];
 
@@ -191,8 +191,14 @@ export class GameTutorialService {
     const width = Math.min(rect.width, maxWidth);
     const height = Math.min(rect.height, maxHeight);
 
-    const left = Math.min(Math.max(0, rect.left), Math.max(0, maxWidth - width));
-    const top = Math.min(Math.max(0, rect.top), Math.max(0, maxHeight - height));
+    const left = Math.min(
+      Math.max(0, rect.left),
+      Math.max(0, maxWidth - width)
+    );
+    const top = Math.min(
+      Math.max(0, rect.top),
+      Math.max(0, maxHeight - height)
+    );
 
     return { left, top, width, height };
   }

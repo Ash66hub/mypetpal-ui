@@ -1,0 +1,15 @@
+<div
+  #box
+  class="story-dialogue"
+  tabindex="-1"
+  role="dialog"
+  [attr.aria-label]="speaker + ' is talking'"
+  (click)="advance()">
+  <span class="speaker">{{ speaker }}</span>
+  <p class="sr-only" aria-live="polite">{{ plainText }}</p>
+  <!-- The untyped part takes up its space from the start, so the lines don't jump about. -->
+  <p class="line" aria-hidden="true">@for (run of runs; track $index) {<span [class]="run.style">{{ split($index)[0] }}<span class="untyped">{{ split($index)[1] }}</span></span>}</p>
+  <span class="continue" [class.ready]="!isTyping" aria-hidden="true">{{
+    isLast ? '■' : '▼'
+  }}</span>
+</div>

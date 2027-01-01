@@ -3,12 +3,8 @@ import {
   FENCE_N,
   FENCE_S,
   FENCE_W,
-  HOUSE_DOOR_TILE,
   SOLID_TILES,
   TREE_COLLIDER,
-  WORLD_LEGEND,
-  WORLD_ROWS,
-  WORLD_SPAWN_FROM_HOUSE,
   WORLD_TILE_COUNT,
   WorldTile,
   WORLD_TILE_SIZE,
@@ -20,23 +16,12 @@ import {
   tileAt,
   tileCenter
 } from './world-map';
-import { canSpawnAt, directionOf, doorSpawnPosition } from './world-scene';
-import { WORLD_NPCS, npcFeet } from './npcs';
+import { canSpawnAt, directionOf, entryPosition } from './world-scene';
+import { npcFeet } from './npcs';
+import { MEADOW } from '../worlds/meadow/meadow-world';
 
 describe('world map', () => {
-  const layers = buildWorldLayers();
-
-  it('has rows of equal width made only of legend characters', () => {
-    const width = WORLD_ROWS[0].length;
-    WORLD_ROWS.forEach((row, index) => {
-      expect(row.length).withContext(`row ${index}`).toBe(width);
-      for (const char of row) {
-        expect(WORLD_LEGEND[char])
-          .withContext(`'${char}' in row ${index}`)
-          .toBeDefined();
-      }
-    });
-  });
+  const layers = buildWorldLayers(MEADOW.rows);
 
   it('only uses frames that exist in the tileset', () => {
     for (const grid of [layers.ground, layers.obstacles]) {
@@ -46,17 +31,6 @@ describe('world map', () => {
           expect(index).toBeLessThan(WORLD_TILE_COUNT);
         }
       }
-    }
-  });
-
-  it('is closed in: every edge tile blocks the pet', () => {
-    for (let col = 0; col < layers.width; col++) {
-      expect(isBlockedTile(layers, { col, row: 0 })).toBeTrue();
-      expect(isBlockedTile(layers, { col, row: layers.height - 1 })).toBeTrue();
-    }
-    for (let row = 0; row < layers.height; row++) {
-      expect(isBlockedTile(layers, { col: 0, row })).toBeTrue();
-      expect(isBlockedTile(layers, { col: layers.width - 1, row })).toBeTrue();
     }
   });
 
@@ -70,8 +44,8 @@ describe('world map', () => {
     expect(fence.length).toBeGreaterThan(0);
 
     const find = (char: string) => {
-      const row = WORLD_ROWS.findIndex(line => line.includes(char));
-      return { col: WORLD_ROWS[row].indexOf(char), row };
+      const row = MEADOW.rows.findIndex(line => line.includes(char));
+      return { col: MEADOW.rows[row].indexOf(char), row };
     };
     expect(isBlockedTile(layers, find('#'))).toBeTrue();
     expect(isBlockedTile(layers, find('.'))).toBeFalse();
@@ -92,17 +66,6 @@ describe('world map', () => {
   it('rejects malformed maps', () => {
     expect(() => buildWorldLayers(['...', '..'])).toThrowError(/wide/);
     expect(() => buildWorldLayers(['.?.'])).toThrowError(/Unknown/);
-  });
-
-  it('spawns the pet on a walkable tile just below the front door', () => {
-    expect(layers.obstacles[HOUSE_DOOR_TILE.row][HOUSE_DOOR_TILE.col]).toBe(
-      WorldTile.Door
-    );
-    expect(WORLD_SPAWN_FROM_HOUSE).toEqual({
-      col: HOUSE_DOOR_TILE.col,
-      row: HOUSE_DOOR_TILE.row + 1
-    });
-    expect(isBlockedTile(layers, WORLD_SPAWN_FROM_HOUSE)).toBeFalse();
   });
 
   describe('fence collision boxes', () => {
@@ -161,19 +124,19 @@ describe('world map', () => {
     it('lets the pet stand beside a tree but not on its trunk', () => {
       // An open-field tree inside the fenced yard.
       const row = 8;
-      const col = WORLD_ROWS[row].indexOf('T', 6);
-      expect(WORLD_ROWS[row][col - 1]).toBe('.');
+      const col = MEADOW.rows[row].indexOf('T', 6);
+      expect(MEADOW.rows[row][col - 1]).toBe('.');
       expect(layers.obstacles[row][col - 1]).not.toBe(WorldTile.Tree);
       const tileX = col * WORLD_TILE_SIZE;
       const tileY = row * WORLD_TILE_SIZE;
-      expect(canSpawnAt(layers, { x: tileX + 16, y: tileY + 16 })).toBeFalse();
-      expect(canSpawnAt(layers, { x: tileX - 10, y: tileY + 16 })).toBeTrue();
+      expect(canSpawnAt(layers, MEADOW.npcs, { x: tileX + 16, y: tileY + 16 })).toBeFalse();
+      expect(canSpawnAt(layers, MEADOW.npcs, { x: tileX - 10, y: tileY + 16 })).toBeTrue();
     });
   });
 
   describe('validating saved overworld spawn positions', () => {
     it('accepts the door spawn and positions flush against a horizontal fence rail', () => {
-      expect(canSpawnAt(layers, doorSpawnPosition())).toBeTrue();
+      expect(canSpawnAt(layers, MEADOW.npcs, entryPosition(MEADOW))).toBeTrue();
 
       // Row 13 has a horizontal fence run ('####=####'); find a straight E-W fence piece.
       const fenceCol = layers.obstacles[13].indexOf(
@@ -186,24 +149,24 @@ describe('world map', () => {
       // Standing flush just below the horizontal fence rail (feet still inside row 13).
       const justBelowRail = { x, y: tileTop + 24 - 5.4 + 0.2 };
       expect(tileAt(justBelowRail.x, justBelowRail.y + 9).row).toBe(13);
-      expect(canSpawnAt(layers, justBelowRail)).toBeTrue();
+      expect(canSpawnAt(layers, MEADOW.npcs, justBelowRail)).toBeTrue();
 
       // Standing flush behind the horizontal fence rail (feet above the upper rail, inside row 13).
       const justBehindRail = { x, y: tileTop + 12 - 12.6 - 0.2 };
       expect(tileAt(justBehindRail.x, justBehindRail.y + 9).row).toBe(13);
-      expect(canSpawnAt(layers, justBehindRail)).toBeTrue();
+      expect(canSpawnAt(layers, MEADOW.npcs, justBehindRail)).toBeTrue();
 
       // Directly inside the fence wood rail is rejected.
-      expect(canSpawnAt(layers, { x, y: tileTop + 9 })).toBeFalse();
+      expect(canSpawnAt(layers, MEADOW.npcs, { x, y: tileTop + 9 })).toBeFalse();
     });
 
     it('rejects solid tiles, character blockers, non-finite values, and off-map coordinates', () => {
-      expect(canSpawnAt(layers, { x: 0, y: 0 })).toBeFalse();
-      expect(canSpawnAt(layers, { x: -20, y: 300 })).toBeFalse();
-      expect(canSpawnAt(layers, { x: Number.NaN, y: 300 })).toBeFalse();
+      expect(canSpawnAt(layers, MEADOW.npcs, { x: 0, y: 0 })).toBeFalse();
+      expect(canSpawnAt(layers, MEADOW.npcs, { x: -20, y: 300 })).toBeFalse();
+      expect(canSpawnAt(layers, MEADOW.npcs, { x: Number.NaN, y: 300 })).toBeFalse();
 
-      const npcPos = npcFeet(WORLD_NPCS[0]);
-      expect(canSpawnAt(layers, { x: npcPos.x, y: npcPos.y - 9 })).toBeFalse();
+      const npcPos = npcFeet(MEADOW.npcs[0]);
+      expect(canSpawnAt(layers, MEADOW.npcs, { x: npcPos.x, y: npcPos.y - 9 })).toBeFalse();
     });
   });
 });

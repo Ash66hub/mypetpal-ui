@@ -23,4 +23,9 @@ export class MiniGameScoreService {
   updateSaveTheJunkScore(userId: number, score: number): Observable<{ highScore: number }> {
     return this.http.post<{ highScore: number }>(`${this.apiUrl}/${userId}/save-the-junk`, { score });
   }
+
+  /** Gives the player the EXP for a round. The API works out how much from the score. */
+  awardSaveTheJunkExperience(userId: number, score: number): Observable<{ experience: number }> {
+    return this.http.post<{ experience: number }>(`${this.apiUrl}/${userId}/save-the-junk/experience`, { score });
+  }
 }

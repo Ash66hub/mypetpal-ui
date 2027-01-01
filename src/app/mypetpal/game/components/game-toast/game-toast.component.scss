@@ -1,0 +1,46 @@
+.toast {
+  position: fixed;
+  top: 172px;
+  left: 50%;
+  transform: translateX(-50%);
+  // Above the side tabs and panels, the dialogue box, the exit card and the tutorial
+  z-index: 3300;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 12px 24px;
+  background: linear-gradient(180deg, #3d284f 0%, #2b1f3e 100%);
+  border: 2px solid #ff5667;
+  border-radius: 8px;
+  box-shadow: 0 4px 0 rgba(55, 10, 31, 0.7);
+  color: #ffe4eb;
+  font-family: var(--retro-font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.6;
+  text-align: center;
+  text-transform: uppercase;
+  // It's only for reading, so what's under it can still be tapped
+  pointer-events: none;
+  animation: toast-in 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+  &.good-news {
+    border-color: #ffbf52;
+    box-shadow: 0 4px 0 rgba(9, 11, 33, 0.9);
+    color: #ffe9b4;
+  }
+}
+
+.icon {
+  font-size: 18px;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 20px);
+  }
+}

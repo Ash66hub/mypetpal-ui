@@ -11,6 +11,9 @@ import { CommonModule } from '@angular/common';
 import { DecorPanelComponent } from '../../../feature/decor-panel/decor-panel.component';
 import { SocialPanelComponent } from '../../../feature/social-panel/social-panel.component';
 import { MinigamesPanelComponent } from '../minigames-panel/minigames-panel.component';
+import { BagPanelComponent } from '../bag-panel/bag-panel.component';
+import { GameProgress } from '../../progress/game-progress';
+import { AvailableRecipe } from '../../story/story-engine';
 import { LeftPanelTabsComponent, LeftPanelId } from '../left-panel-tabs/left-panel-tabs.component';
 
 @Component({
@@ -21,6 +24,7 @@ import { LeftPanelTabsComponent, LeftPanelId } from '../left-panel-tabs/left-pan
     DecorPanelComponent, 
     SocialPanelComponent, 
     MinigamesPanelComponent,
+    BagPanelComponent,
     LeftPanelTabsComponent
   ],
   templateUrl: './game-side-panels.component.html',
@@ -37,9 +41,13 @@ export class GameSidePanelsComponent implements OnChanges {
   @Input() visitingUsername = '';
   @Input() hostingCount = 0;
   @Input() currentVisitorIds: number[] = [];
+  @Input() bag: GameProgress['bag'] = {};
+  @Input() recipes: readonly AvailableRecipe[] = [];
+  @Input() making: string | null = null;
 
   @Output() returnHome = new EventEmitter<void>();
   @Output() launchMinigame = new EventEmitter<string>();
+  @Output() make = new EventEmitter<AvailableRecipe>();
 
   public activeSidePanel: LeftPanelId | null = null;
   public isManuallyCollapsed = false;

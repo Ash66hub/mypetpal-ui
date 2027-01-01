@@ -25,6 +25,15 @@
         (launchMinigame)="onLaunchMinigame($event)">
       </app-minigames-panel>
     }
+
+    @if (activeSidePanel === 'bag') {
+      <app-bag-panel
+        [bag]="bag"
+        [recipes]="recipes"
+        [making]="making"
+        (make)="make.emit($event)">
+      </app-bag-panel>
+    }
   </div>
 </div>
 

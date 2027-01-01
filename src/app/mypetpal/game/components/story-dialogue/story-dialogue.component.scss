@@ -1,0 +1,111 @@
+.story-dialogue {
+  position: fixed;
+  left: 50%;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(680px, calc(100vw - 24px));
+  min-height: 132px;
+  z-index: 2600;
+  padding: 28px 44px 24px 24px;
+  background: linear-gradient(180deg, #273067 0%, #1a1f48 100%);
+  border: 2px solid var(--retro-accent-gold);
+  border-radius: 12px;
+  box-shadow: 0 6px 0 rgba(9, 11, 33, 0.9);
+  color: var(--retro-text-main);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: dialogue-in 0.18s ease-out;
+}
+
+.speaker {
+  position: absolute;
+  top: -15px;
+  left: 18px;
+  padding: 8px 12px 7px;
+  background: linear-gradient(180deg, #ffcf73 0%, #ffb84d 100%);
+  border: 2px solid #0b1b31;
+  border-radius: 8px;
+  color: #0b1b31;
+  font-family: var(--retro-font-display);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.line {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+
+  .strong {
+    color: var(--retro-accent-gold);
+    font-weight: 800;
+  }
+
+  .action {
+    color: var(--retro-text-muted);
+    font-style: italic;
+  }
+
+  .untyped {
+    visibility: hidden;
+  }
+}
+
+.continue {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  color: var(--retro-accent-gold);
+  font-size: 14px;
+  opacity: 0;
+
+  &.ready {
+    opacity: 1;
+    animation: continue-bob 0.9s ease-in-out infinite;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes dialogue-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+
+@keyframes continue-bob {
+  50% {
+    transform: translateY(4px);
+  }
+}
+
+@media (max-width: 768px) {
+  .story-dialogue {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    padding: 26px 34px 20px 16px;
+  }
+
+  .line {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-dialogue,
+  .continue.ready {
+    animation: none;
+  }
+}

@@ -6,6 +6,8 @@ import {
   ViewChild,
   AfterViewInit,
   NgZone,
+  computed,
+  effect,
   inject
 } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
@@ -72,8 +74,16 @@ import {
   WorldMovedEvent,
   WorldScene,
   WorldSceneData,
-  doorSpawnPosition
+  WorldTileEvent,
+  entryPosition
 } from './world/world-scene';
+import { ProgressService } from '../../core/progress/progress.service';
+import { MinigameResult } from './minigames/minigame';
+import { StoryDirector } from './story/story-director';
+import { availableRecipes } from './story/story-engine';
+import { STORIES } from './story/story-registry';
+import type { WorldDefinition } from './worlds/world-definition';
+import { HOME_WORLD, WORLDS, findWorld } from './worlds/world-registry';
 import { PlayerLevelService } from './services/player-level.service';
 import { RoomMultiplayerService } from './services/room-multiplayer.service';
 import { GameSceneService } from './services/game-scene.service';
@@ -101,6 +111,14 @@ const WORLD_MIN_ZOOM = WORLD_DEFAULT_ZOOM;
 const WORLD_MAX_ZOOM = 8;
 const WORLD_ZOOM_STEP = 0.5;
 
+/** How long a reload waits for the house before showing it, when the pet was last outside (ms). */
+const RETURN_WAIT_MS = 10_000;
+
+/** Somewhere the pet can be, and go back to. */
+type PetPlace =
+  | { kind: 'world'; world: WorldDefinition; x: number; y: number }
+  | { kind: 'house'; floor: 1 | 2; x: number; y: number };
+
 @Directive()
 export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('sidePanels') sidePanels?: GameSidePanelsComponent;
@@ -122,6 +140,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public isSavingRoom = false;
   public isCameraLockedToPet = true;
   public toastMessage: string | null = null;
+  public toastIcon = '⚠️';
   private decorLoadSub?: Subscription;
   private isPlacementSaveQueued = false;
   private toastTimeout: any;
@@ -164,6 +183,13 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public isOutside = false;
   private isWorldTransitioning = false;
   private worldPosition: { x: number; y: number } | null = null;
+  private currentWorld: WorldDefinition = HOME_WORLD;
+  /**
+   * Where the pet really is while home is only showing for a moment, as the game loads or for the
+   * tutorial. It goes back there afterwards, and that's what gets saved in the meantime.
+   */
+  private placeToReturnTo: PetPlace | null = null;
+  private returnWaitTimer: ReturnType<typeof setTimeout> | null = null;
   /** The overworld's own camera zoom, once it's been changed with the zoom buttons. */
   private worldZoomLevel: number | null = null;
   private doormat: Phaser.GameObjects.Graphics | null = null;
@@ -178,6 +204,26 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private pendingTutorialStart = false;
   private remotePetFloors: Map<string, number> = new Map();
   private readonly dialog = inject(MatDialog);
+  private readonly progressService = inject(ProgressService);
+  /** Plays the story of whichever world the pet is in. */
+  public readonly story = new StoryDirector(this.progressService, {
+    showToast: (message, icon) => this.showToast(message, icon),
+    showPickup: icon => this.getWorldScene()?.showPickup(icon),
+    setTalking: talking => this.getWorldScene()?.setTalking(talking),
+    openMinigame: minigame => this.handleLaunchMinigame(minigame)
+  });
+  public readonly bag = computed(() => this.progressService.progress().bag);
+  public readonly recipes = computed(() =>
+    availableRecipes(
+      STORIES,
+      this.progressService.progress(),
+      this.decorService.userLevel()
+    )
+  );
+  private readonly showStoryInWorld = effect(() => {
+    const view = this.story.view();
+    if (this.isOutside) this.getWorldScene()?.setStory(view);
+  });
   private readonly rootLayoutSaver = inject(RoomLayoutSaverService, {
     optional: true
   });
@@ -387,12 +433,41 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       : (this.fallbackLayoutSaver?.latestPending(userId) ?? null);
   }
 
+  public handleLaunchMinigame(gameName: string): void {
+    this.onMinigameOpened(gameName);
+    this.backgroundMusicService.applyPreferences(false, 0);
+    this.game?.scene.pause(this.activeSceneKey());
+  }
+
+  public handleMinigameClosed(result: MinigameResult): void {
+    this.onMinigameClosed();
+    this.syncBackgroundMusic();
+    this.game?.scene.resume(this.activeSceneKey());
+
+    void this.showMinigameExp(result.exp);
+    this.story.finishChallenge(result.reachedTarget ?? false);
+    if (this.placeToReturnTo && this.decorService.isRoomLoaded()) {
+      this.returnToPlace();
+    }
+  }
+
+  private async showMinigameExp(earned: Promise<number>): Promise<void> {
+    try {
+      const exp = await earned;
+      if (exp > 0) this.showToast(`You earned ${exp} EXP!`, '⭐');
+    } catch (error) {
+      console.warn('Mini-game EXP was not saved:', error);
+      this.showToast('Could not save your EXP. Please check your connection.');
+    }
+  }
+
   protected onMinigameOpened(gameName: string): void {
     this.activeMinigame = gameName;
     this.pressedArrowKeys.clear();
     this.currentJoystickDirection = null;
     this.currentJoystickIntensity = 0;
     this.getWorldScene()?.setJoystick(null, 0);
+    this.story.cancel();
     this.cancelAnyDecorEdit();
   }
 
@@ -421,6 +496,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.stopWaitingToReturn();
+    // Up to date, rather than where the pet was when it last stopped
+    if (this.isOutside) this.saveUserSettings();
     this.unsubscribeLayoutSaver?.();
     this.unsubscribeLayoutSaver = undefined;
     this.resetRoomLayout();
@@ -457,6 +535,22 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
+  /** Phones can close a page in the background without another word, so this saves first. */
+  @HostListener('document:visibilitychange')
+  onVisibilityChange(): void {
+    // A normal save, as the page is usually still there to renew the login if it has run out
+    if (document.visibilityState === 'hidden') this.saveUserSettings(0);
+  }
+
+  /** Saves where the pet is right now, as the page closes or reloads. */
+  @HostListener('window:pagehide')
+  saveBeforeLeaving(): void {
+    const settings = this.currentUserSettings();
+    if (!settings) return;
+    this.clearPendingSettingsSave();
+    this.userSettingsService.saveSettingsOnUnload(settings);
+  }
+
   @HostListener('document:click')
   onDocumentClick() {
     this.markLocalActivity();
@@ -490,13 +584,22 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  @HostListener('window:debug-toggled')
-  onDebugToggled(): void {
+  @HostListener('window:debug-toggled', ['$event'])
+  onDebugToggled(event: Event): void {
+    const { resetStoryId } =
+      (event as CustomEvent<{ resetStoryId?: string | null }>).detail ?? {};
+    this.story.cancel();
+    if (resetStoryId) this.leaveResetWorld(resetStoryId);
+    // The rebuilt game puts the pet back here.
+    this.saveUserSettings(0);
     this.resetRoomLayout();
     this.disposeDecor();
     if (this.game) {
       this.game.destroy(true);
     }
+    // Nothing to save until the new ones are there
+    this.scene = null;
+    this.dog = null;
     setTimeout(() => this.initializeGame(), 300);
   }
 
@@ -1466,10 +1569,33 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         WORLD_MAX_ZOOM
       );
     });
+    world.events.on(WORLD_EVENTS.TalkRequested, ({ npcId }: { npcId: string }) =>
+      this.ngZone.run(() => {
+        if (!this.isWorldTransitioning) this.story.talk(npcId);
+      })
+    );
+    world.events.on(
+      WORLD_EVENTS.TileEntered,
+      ({ tile, ground }: WorldTileEvent) =>
+        this.ngZone.run(() => this.story.search(tile, ground))
+    );
+    world.events.on(WORLD_EVENTS.Ready, () =>
+      this.ngZone.run(() => {
+        // It was asked for during a cutscene, which nothing interrupts.
+        if (this.pendingTutorialStart) this.requestTutorialStart();
+      })
+    );
+    world.events.on(WORLD_EVENTS.ExitReached, () =>
+      this.ngZone.run(() => this.story.reachExit())
+    );
     // The world may start while a chat box has focus; its arrow keys must stay off then too.
     world.events.on(Phaser.Scenes.Events.CREATE, () => {
       if (world.input?.keyboard) {
         world.input.keyboard.enabled = !this.isTextInputFocused;
+      }
+      // After a reload, the loading screen stays up until the pet is back outside.
+      if (this.isGameLoading) {
+        this.ngZone.run(() => (this.isGameLoading = false));
       }
     });
   }
@@ -1520,22 +1646,23 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         this.isExitBlockedUntilRelease = true;
         this.showToast(
           this.hasMultiplayerPetsInHouse()
-            ? "You can't go outside while another pet is in the house."
-            : 'Return home first to go outside.'
+            ? 'Meadow unavailable while hosting.'
+            : 'Meadow unavailable while visiting.'
         );
       }
       return true;
     }
     this.isExitBlockedUntilRelease = false;
-    this.goOutside(null);
+    this.goOutside(HOME_WORLD, null);
     return true;
   }
 
   /**
-   * Leaves the house for the overworld. `spawn` is a saved overworld position, or null to come out
-   * of the front door. The house scene sleeps (keeping its state) while the pet is outside.
+   * Leaves the house for a world. `spawn` is a saved position in it, or null for its way in (the
+   * front door, in the home world). The house scene sleeps (keeping its state) while the pet is outside.
    */
   private goOutside(
+    world: WorldDefinition,
     spawn: { x: number; y: number } | null,
     fade = true
   ): void {
@@ -1552,9 +1679,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
     if (this.isVisiting || this.hasMultiplayerPetsInHouse()) {
       if (this.hasMultiplayerPetsInHouse()) {
-        this.showToast(
-          "You can't go outside while another pet is in the house."
-        );
+        this.showToast('Meadow unavailable while hosting.');
+      } else {
+        this.showToast('Meadow unavailable while visiting.');
       }
       return;
     }
@@ -1580,15 +1707,15 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         const shouldStartTutorial = this.pendingTutorialStart;
         this.pendingTutorialStart = false;
         this.isWorldTransitioning = false;
+        // Staying in, so the pet isn't on its way back to anywhere any more.
+        if (!shouldStartTutorial) this.placeToReturnTo = null;
         if (fade) {
           scene.cameras.main.fadeIn(FLOOR_FADE_MS);
         }
         if (shouldStartTutorial) {
           this.beginTutorial();
         } else if (this.hasMultiplayerPetsInHouse()) {
-          this.showToast(
-            "You can't go outside while another pet is in the house."
-          );
+          this.showToast('Meadow unavailable while hosting.');
         }
         return;
       }
@@ -1598,29 +1725,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       this.clearHouseChatBubbles();
 
       this.isOutside = true;
-      // Coming out of the door, the pet starts just outside it (saved right away, in case the
-      // page is reloaded before it moves).
-      this.worldPosition = spawn ?? doorSpawnPosition();
       this.pressedArrowKeys.clear();
       game.scene.sleep(HOUSE_SCENE_KEY);
-      const data: WorldSceneData = {
-        petTextureKey: this.selectedPetAssetKey,
-        spawn,
-        zoom: this.worldZoom(),
-        minZoom: WORLD_MIN_ZOOM,
-        maxZoom: WORLD_MAX_ZOOM,
-        cameraLocked: this.isCameraLockedToPet,
-        renderBubble: (worldScene, text, anchor, bubbles) =>
-          this.chatService.renderChatBubble(text, anchor, bubbles, worldScene),
-        fadeMs: FLOOR_FADE_MS,
-        joystick: {
-          direction: this.currentJoystickDirection,
-          intensity: this.currentJoystickIntensity
-        }
-      };
-      game.scene.start(WORLD_SCENE_KEY, data);
-      this.isWorldTransitioning = false;
-      this.saveUserSettings();
+      this.startWorld(world, spawn);
     };
 
     if (!fade) {
@@ -1630,6 +1737,67 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const camera = scene.cameras.main;
     camera.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, leave);
     camera.fadeOut(FLOOR_FADE_MS);
+  }
+
+  /** Shows a world with the pet in it: at `spawn`, or the world's way in if that's null. */
+  private startWorld(
+    world: WorldDefinition,
+    spawn: { x: number; y: number } | null
+  ): void {
+    this.story.enter(world);
+    this.currentWorld = world;
+    this.placeToReturnTo = null;
+    // Saved right away, in case the page is reloaded before the pet moves.
+    this.worldPosition = spawn ?? entryPosition(world);
+    const data: WorldSceneData = {
+      world,
+      houseRoomKey: this.selectedRoomKey,
+      petTextureKey: this.selectedPetAssetKey,
+      spawn,
+      zoom: this.worldZoom(),
+      minZoom: WORLD_MIN_ZOOM,
+      maxZoom: WORLD_MAX_ZOOM,
+      cameraLocked: this.isCameraLockedToPet,
+      story: this.story.view(),
+      renderBubble: (worldScene, text, anchor, bubbles) =>
+        this.chatService.renderChatBubble(text, anchor, bubbles, worldScene),
+      fadeMs: FLOOR_FADE_MS,
+      joystick: {
+        direction: this.currentJoystickDirection,
+        intensity: this.currentJoystickIntensity
+      }
+    };
+    this.game.scene.start(WORLD_SCENE_KEY, data);
+    this.isWorldTransitioning = false;
+    this.saveUserSettings();
+  }
+
+  /** From one world straight to another. */
+  private travelTo(world: WorldDefinition): void {
+    const game = this.game;
+    const scene = this.getWorldScene();
+    if (!game || !scene || !this.isOutside || this.isWorldTransitioning) return;
+    this.isWorldTransitioning = true;
+    scene.freeze();
+    scene.fadeOutThen(FLOOR_FADE_MS, () => {
+      if (this.game !== game) {
+        this.isWorldTransitioning = false;
+        return;
+      }
+      this.startWorld(world, null);
+    });
+  }
+
+  /** From the card at a world's exit: on to the next world, or back if there isn't one yet. */
+  public leaveExit(): void {
+    const next = this.story.nextWorldId();
+    this.story.closeExitCard();
+    const world = next ? findWorld(next) : null;
+    if (world) {
+      this.travelTo(world);
+    } else {
+      this.getWorldScene()?.returnFromExit(FLOOR_FADE_MS);
+    }
   }
 
   /** Back inside from the overworld, standing on the doormat. */
@@ -1646,8 +1814,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     ) {
       return;
     }
-    this.isWorldTransitioning = true;
     const world = this.getWorldScene();
+    if (world?.isInCutscene) return;
+    this.story.cancel();
+    this.isWorldTransitioning = true;
 
     const comeIn = () => {
       if (this.game !== game || this.scene !== house) {
@@ -1738,9 +1908,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.router.navigate(['/game']);
   }
 
-  public showToast(message: string): void {
+  public showToast(message: string, icon = '⚠️'): void {
     if (this.toastTimeout) clearTimeout(this.toastTimeout);
     this.toastMessage = message;
+    this.toastIcon = icon;
     this.toastTimeout = setTimeout(() => (this.toastMessage = null), 3000);
   }
 
@@ -1935,6 +2106,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         console.warn('Settings load failed:', e);
       }
 
+      void this.progressService.load(parseInt(myId, 10));
+
       try {
         const levelData =
           await this.playerLevelService.ensureInitialLevelLoaded(myId);
@@ -2062,6 +2235,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     roomOwnerId: string,
     roomOwnerUsername: string | null
   ): Promise<void> {
+    if (this.isOutside) this.saveUserSettings(0);
     this.resetRoomLayout();
     this.stopSnapshotRoaming();
 
@@ -2219,12 +2393,17 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private initializeGame(): void {
-    // A new game always starts in the house (e.g. after switching to view someone else's home).
+    // A new game always starts with the house. If the pet was outside, it goes back there once the
+    // house has loaded (see returnToPlace).
     this.isOutside = false;
     this.isWorldTransitioning = false;
     this.isExitBlockedUntilRelease = false;
     this.pendingTutorialStart = false;
+    // Known from the start, so that anything saved while loading doesn't say the pet is at home
+    this.placeToReturnTo = this.savedPlaceOutside();
+    this.stopWaitingToReturn();
     this.boundWorldScene = null;
+    this.story.enter(null);
     this.game = new Phaser.Game(
       this.gameScene.createGameConfig(
         'game-container',
@@ -2252,8 +2431,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.scene = scene;
     this.disposeDecor();
 
-    // A new game session always begins at home (never straight outdoors), and visitors arrive on
-    // the ground floor.
+    // Visitors arrive on the ground floor.
     this.currentFloor =
       !this.roomOwnerId &&
       this.settings?.lastFloor === 2 &&
@@ -2332,14 +2510,16 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         this.isGameLoading = false;
         this.syncBackgroundMusic();
         this.updateCameraFollow();
-        if (
-          !this.roomOwnerId &&
-          !this.isHomeViewMode &&
-          this.settings?.lastLocation === 'world'
-        ) {
-          this.saveUserSettings();
+        if (this.isTutorialPending()) {
+          this.requestTutorialStart();
+        } else if (this.placeToReturnTo) {
+          // The house has to finish loading first, as nothing loads in it while the pet is outside.
+          this.isGameLoading = true;
+          this.returnWaitTimer = setTimeout(
+            () => (this.isGameLoading = false),
+            RETURN_WAIT_MS
+          );
         }
-        this.startTutorialIfNeeded();
       }
     );
     this.drawDoormat(scene);
@@ -2444,15 +2624,15 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  private startTutorialIfNeeded(): void {
+  private isTutorialPending(): boolean {
     if (this.roomOwnerId) {
-      return;
+      return false;
     }
 
     const currentUserId =
       localStorage.getItem('id') || localStorage.getItem('userId');
     if (!currentUserId) {
-      return;
+      return false;
     }
 
     const pendingTutorialFor = localStorage.getItem(
@@ -2461,11 +2641,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const completedKey = `firstTimeTutorialCompleted:${currentUserId}`;
     const hasCompleted = localStorage.getItem(completedKey) === 'true';
 
-    if (hasCompleted || pendingTutorialFor !== currentUserId) {
-      return;
-    }
-
-    this.requestTutorialStart();
+    return !hasCompleted && pendingTutorialFor === currentUserId;
   }
 
   private requestTutorialStart(): void {
@@ -2481,6 +2657,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         this.game?.scene.resume(this.activeSceneKey());
       }
       this.pendingTutorialStart = true;
+      if (this.getWorldScene()?.isInCutscene) {
+        this.showToast('The tutorial will start when you are back.', '⏳');
+        return;
+      }
+      this.placeToReturnTo = this.currentPlace();
       this.enterHouse();
       return;
     }
@@ -2489,10 +2670,24 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private beginTutorial(): void {
+    this.placeToReturnTo ??= this.currentPlace();
     this.collapsePanelsForTutorial();
+    this.centerPetForTutorial();
     this.tutorialStepIndex = 0;
     this.showTutorial = true;
     this.applyTutorialStepFocus();
+  }
+
+  private centerPetForTutorial(): void {
+    if (!this.dog || !this.scene) return;
+    const center = this.gameScene.getWorldCenter();
+    this.cancelCurrentMovement();
+    this.dog.setPosition(center.x, center.y);
+    this.movePetOutOfDecor(this.dog);
+    this.syncPetShadow(this.dog);
+    const idleAnim = this.resolvePetAnimationKey(this.dog, 'idle') || 'idle';
+    this.dog.play(idleAnim);
+    this.scene.cameras.main.centerOn(this.dog.x, this.dog.y);
   }
 
   private collapsePanelsForTutorial(): void {
@@ -2517,6 +2712,84 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.showTutorial = false;
     this.tutorialSpotStyles = this.gameTutorialService.getHiddenSpotStyles();
     this.updateCameraFollow();
+    // If the house is still loading, finishRoomLoad does this instead.
+    if (this.decorService.isRoomLoaded()) this.returnToPlace();
+  }
+
+  /** If the pet is in a later stage that was just reset, it goes back to the stage before. */
+  private leaveResetWorld(storyId: string): void {
+    const place = this.placeToReturnTo ?? this.currentPlace();
+    if (
+      place?.kind !== 'world' ||
+      place.world === HOME_WORLD ||
+      place.world.story?.id !== storyId
+    ) {
+      return;
+    }
+    const world =
+      WORLDS.find(({ exit }) => exit?.leadsTo === place.world.id) ?? HOME_WORLD;
+    this.placeToReturnTo = { kind: 'world', world, ...entryPosition(world) };
+  }
+
+  /** Where the pet was outside when it was last saved, if this is its own game. */
+  private savedPlaceOutside(): PetPlace | null {
+    const { settings } = this;
+    if (this.roomOwnerId || settings?.lastLocation !== 'world') return null;
+    return {
+      kind: 'world',
+      world: findWorld(settings.lastWorldId ?? HOME_WORLD.id) ?? HOME_WORLD,
+      x: settings.lastWorldX ?? 0,
+      y: settings.lastWorldY ?? 0
+    };
+  }
+
+  private currentPlace(): PetPlace | null {
+    if (this.isOutside) {
+      const scene = this.getWorldScene();
+      // In a cutscene the pet can be where it couldn't stand, like in the middle of a river.
+      const position =
+        (scene?.isInCutscene ? null : scene?.getPetPosition()) ??
+        this.worldPosition;
+      return position
+        ? { kind: 'world', world: this.currentWorld, ...position }
+        : null;
+    }
+    return this.dog
+      ? {
+          kind: 'house',
+          floor: this.currentFloor,
+          x: this.dog.x,
+          y: this.dog.y
+        }
+      : null;
+  }
+
+  /** Takes the pet back to where it was before the game loaded or the tutorial started. */
+  private returnToPlace(): void {
+    this.stopWaitingToReturn();
+    const place = this.placeToReturnTo;
+    // With a mini-game open, it goes once that's closed.
+    if (!place || this.showTutorial || this.activeMinigame) return;
+
+    if (place.kind === 'world') {
+      // After a reload there's nothing on screen yet to fade out from.
+      this.goOutside(place.world, place, !this.isGameLoading);
+      if (this.isOutside || this.isWorldTransitioning) return;
+      // It couldn't go, because another pet is visiting. So now it lives here.
+      this.isGameLoading = false;
+    } else if (place.floor !== this.currentFloor) {
+      this.dog?.setPosition(place.x, place.y);
+      this.applyFloor(place.floor);
+      this.movePetsOutOfDecor();
+      this.updateCameraFollow();
+    }
+    this.placeToReturnTo = null;
+    this.saveUserSettings();
+  }
+
+  private stopWaitingToReturn(): void {
+    if (this.returnWaitTimer) clearTimeout(this.returnWaitTimer);
+    this.returnWaitTimer = null;
   }
 
   private applyTutorialStepFocus(): void {
@@ -3117,6 +3390,15 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       this.dog?.setPosition(center.x, center.y + 27);
       this.applyFloor(1);
     }
+
+    if (this.isGameLoading && this.isTutorialPending()) {
+      // It was asked for while the loading screen was up.
+      this.stopWaitingToReturn();
+      this.isGameLoading = false;
+      this.requestTutorialStart();
+      return;
+    }
+    this.returnToPlace();
   }
 
   private syncActiveLayerToFloorLayouts(): void {
@@ -3311,48 +3593,28 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private saveUserSettings(delayMs = SETTINGS_SAVE_DELAY_MS): void {
-    if (this.roomOwnerId || !this.dog || !this.scene) return;
-
-    if (this.settingsSaveTimeout) {
-      clearTimeout(this.settingsSaveTimeout);
-    }
-
-    const userId = localStorage.getItem('userId');
-    if (!userId) return;
-
     // Read now, as by the time this saves the scene may be showing someone else's home.
-    const settings: UserSettings = {
-      userId: parseInt(userId, 10),
-      lastPetX: this.dog.x,
-      lastPetY: this.dog.y,
-      lastFloor: this.currentFloor,
-      lastLocation: this.isOutside ? 'world' : 'house',
-      lastWorldX: this.worldPosition?.x ?? this.settings?.lastWorldX ?? 0,
-      lastWorldY: this.worldPosition?.y ?? this.settings?.lastWorldY ?? 0,
-      lastCameraX: this.scene.cameras.main.midPoint.x,
-      lastCameraY: this.scene.cameras.main.midPoint.y,
-      zoomLevel: this.currentZoom,
-      isMuted: this.settings?.isMuted || false,
-      musicVolume: this.settings?.musicVolume || 0.5,
-      soundVolume: this.settings?.soundVolume || 0.5,
-      musicEnabled: this.settings?.musicEnabled ?? true,
-      neighborhoodPanelCollapsed: this.friendService.isCollapsed()
-    };
+    const settings = this.currentUserSettings();
+    if (!settings) return;
+    this.clearPendingSettingsSave();
 
     // A game rebuilt later this session (e.g. the debug toggle) resumes from these.
     if (this.settings) {
       this.settings = {
         ...this.settings,
+        lastPetX: settings.lastPetX,
+        lastPetY: settings.lastPetY,
+        lastCameraX: settings.lastCameraX,
+        lastCameraY: settings.lastCameraY,
         lastFloor: settings.lastFloor,
         lastLocation: settings.lastLocation,
+        lastWorldId: settings.lastWorldId,
         lastWorldX: settings.lastWorldX,
         lastWorldY: settings.lastWorldY
       };
     }
 
     if (delayMs <= 0) {
-      this.settingsSaveTimeout = null;
-      this.pendingSettingsSave = null;
       this.userSettingsService.saveSettings(settings).subscribe();
       return;
     }
@@ -3363,6 +3625,45 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       this.pendingSettingsSave = null;
       this.userSettingsService.saveSettings(settings).subscribe();
     }, delayMs);
+  }
+
+  private clearPendingSettingsSave(): void {
+    if (this.settingsSaveTimeout) clearTimeout(this.settingsSaveTimeout);
+    this.settingsSaveTimeout = null;
+    this.pendingSettingsSave = null;
+  }
+
+  /** The settings as they are now, or null if this isn't the player's own game or they aren't known. */
+  private currentUserSettings(): UserSettings | null {
+    const userId = localStorage.getItem('userId');
+    if (this.roomOwnerId || !this.dog || !this.scene || !userId) return null;
+    // They didn't load, so saving would replace the player's real ones with defaults.
+    if (!this.settings) return null;
+
+    const place = this.placeToReturnTo ?? this.currentPlace();
+    const house = place?.kind === 'house' ? place : null;
+    const outside = place?.kind === 'world' ? place : null;
+    return {
+      userId: parseInt(userId, 10),
+      lastPetX: house?.x ?? this.dog.x,
+      lastPetY: house?.y ?? this.dog.y,
+      lastFloor: house?.floor ?? this.currentFloor,
+      lastLocation: outside ? 'world' : 'house',
+      lastWorldId:
+        outside?.world.id ?? this.settings?.lastWorldId ?? HOME_WORLD.id,
+      lastWorldX:
+        outside?.x ?? this.worldPosition?.x ?? this.settings?.lastWorldX ?? 0,
+      lastWorldY:
+        outside?.y ?? this.worldPosition?.y ?? this.settings?.lastWorldY ?? 0,
+      lastCameraX: this.scene.cameras.main.midPoint.x,
+      lastCameraY: this.scene.cameras.main.midPoint.y,
+      zoomLevel: this.currentZoom,
+      isMuted: this.settings?.isMuted || false,
+      musicVolume: this.settings.musicVolume ?? 0.5,
+      soundVolume: this.settings.soundVolume ?? 0.5,
+      musicEnabled: this.settings?.musicEnabled ?? true,
+      neighborhoodPanelCollapsed: this.friendService.isCollapsed()
+    };
   }
 
   protected syncBackgroundMusic(): void {

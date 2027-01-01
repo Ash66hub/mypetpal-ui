@@ -3,6 +3,7 @@ import { LoginStreamService } from '../../core/login/login-service/login-stream.
 import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
+import { StageResetService } from '../debug/stage-reset.service';
 import { AboutDialogComponent } from '../../shared/dialogs/about-dialog.component';
 
 @Component({
@@ -19,7 +20,8 @@ export class TopBarComponent implements OnInit, OnDestroy {
   constructor(
     private loginStreamService: LoginStreamService,
     private router: Router,
-    private dialog: MatDialog
+    private dialog: MatDialog,
+    private stageReset: StageResetService
   ) {}
 
   ngOnInit(): void {
@@ -75,12 +77,16 @@ export class TopBarComponent implements OnInit, OnDestroy {
       panelClass: 'custom-dialog-panel'
     });
 
-    ref.afterClosed().subscribe(result => {
-      if (result?.debugToggled) {
-        window.dispatchEvent(new CustomEvent('debug-toggled', {
-          detail: { debugMode: result.debugMode }
-        }));
-      }
+    ref.afterClosed().subscribe(async result => {
+      if (!result?.debugToggled) return;
+      const resetStoryId = result.debugMode
+        ? await this.stageReset.offer()
+        : null;
+      window.dispatchEvent(
+        new CustomEvent('debug-toggled', {
+          detail: { debugMode: result.debugMode, resetStoryId }
+        })
+      );
     });
   }
 

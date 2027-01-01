@@ -21,7 +21,6 @@ import { MobileJoystickComponent, JoystickEvent } from '../mobile-joystick/mobil
 export class GameHudComponent implements OnInit, OnChanges {
   @Input() isGameLoading = true;
   @Input() isSavingRoom = false;
-  @Input() toastMessage: string | null = null;
   @Input() isVisiting = false;
   @Input() visitingUsername = '';
   @Input() isHomeViewMode = false;

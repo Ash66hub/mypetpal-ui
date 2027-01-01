@@ -60,27 +60,6 @@ export class GameComponent extends GameComponentCore {
     );
   }
 
-  public handleLaunchMinigame(gameName: string): void {
-    this.onMinigameOpened(gameName);
-    this.backgroundMusicService.applyPreferences(false, 0);
-    if (this.game) {
-      this.game.scene.pause(this.activeSceneKey());
-    }
-  }
-
-  public handleMinigameClosed(result: { score: number; exp: number }): void {
-    this.onMinigameClosed();
-    this.syncBackgroundMusic();
-    if (this.game) {
-      this.game.scene.resume(this.activeSceneKey());
-    }
-
-    if (result && result.exp > 0) {
-      this.playerLevelService.awardMiniGameExperience(result.exp);
-      this.showToast(`Mini Game Over! You've earned ${result.exp} EXP!`);
-    }
-  }
-
   public isMusicEnabled(): boolean {
     return !!this.settings?.musicEnabled && !this.settings?.isMuted;
   }

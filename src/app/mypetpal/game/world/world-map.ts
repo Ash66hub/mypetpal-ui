@@ -1,9 +1,12 @@
 /**
- * The overworld map: a top-down tile grid authored as ASCII rows so it's easy to read and edit.
- * One character is one tile; see WORLD_LEGEND for what each character means.
+ * Overworld maps: top-down tile grids authored as ASCII rows so they're easy to read and edit. One
+ * character is one tile; see WORLD_LEGEND for what each character means. Every world's rows (in
+ * worlds/) are built from this one set of tiles, so add new kinds of ground or obstacle here, and
+ * draw them in world-tiles.ts.
  *
- * To change the world, edit WORLD_ROWS (keep every row the same width). Later this can be swapped
- * for a Tiled JSON import that produces the same WorldLayers.
+ * Keep every row the same width. The camera stops at the map's edges, so leave a few rows of scenery
+ * past anywhere it should be able to centre on. Later this can be swapped for a Tiled JSON import
+ * that produces the same WorldLayers.
  */
 
 export const WORLD_TILE_SIZE = 32;
@@ -23,7 +26,18 @@ export enum WorldTile {
   /** Alternative plain-grass tiles, mixed in so the field doesn't look stamped. */
   GrassB = 24,
   GrassC = 25,
-  GrassD = 26
+  GrassD = 26,
+  /** River water, and its top row where it meets the meadow's bank. */
+  Water = 27,
+  WaterBank = 28,
+  /** Planks over water, which the pet can walk on. */
+  Dock = 29,
+  /** The beach on the far side, and its top row where the river laps at it. */
+  Sand = 30,
+  SandShore = 31,
+  Palm = 32,
+  /** Water without ripples, mixed in so the river doesn't look stamped. */
+  WaterCalm = 33
 }
 
 /** Plain grass looks; buildWorldLayers picks one per tile. */
@@ -48,7 +62,13 @@ export function isFenceTile(index: number): boolean {
   return index >= WorldTile.Fence && index < WorldTile.Fence + 16;
 }
 
-export const WORLD_TILE_COUNT = WorldTile.GrassD + 1;
+export const WORLD_TILE_COUNT = WorldTile.WaterCalm + 1;
+
+export const WATER_TILES: readonly number[] = [
+  WorldTile.Water,
+  WorldTile.WaterCalm,
+  WorldTile.WaterBank
+];
 
 /** Tiles the pet can't walk through. */
 export const BLOCKING_TILES: readonly number[] = [
@@ -56,6 +76,8 @@ export const BLOCKING_TILES: readonly number[] = [
   WorldTile.Wall,
   WorldTile.Door,
   WorldTile.Tree,
+  ...WATER_TILES,
+  WorldTile.Palm,
   ...Array.from({ length: 16 }, (_, mask) => fenceTile(mask))
 ];
 
@@ -66,7 +88,9 @@ export const BLOCKING_TILES: readonly number[] = [
 export const SOLID_TILES: readonly number[] = [
   WorldTile.Roof,
   WorldTile.Wall,
-  WorldTile.Door
+  WorldTile.Door,
+  ...WATER_TILES,
+  WorldTile.Palm
 ];
 
 /**
@@ -152,59 +176,17 @@ export const WORLD_LEGEND: Readonly<Record<string, LegendEntry>> = {
   T: { ground: WorldTile.Grass, obstacle: WorldTile.Tree },
   R: { ground: WorldTile.Grass, obstacle: WorldTile.Roof },
   H: { ground: WorldTile.Grass, obstacle: WorldTile.Wall },
-  D: { ground: WorldTile.Path, obstacle: WorldTile.Door }
+  D: { ground: WorldTile.Path, obstacle: WorldTile.Door },
+  W: { ground: WorldTile.Water, obstacle: WorldTile.Water },
+  d: { ground: WorldTile.Dock },
+  s: { ground: WorldTile.Sand },
+  P: { ground: WorldTile.Sand, obstacle: WorldTile.Palm }
 };
-
-export const WORLD_ROWS: readonly string[] = [
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTT##################################TTTTT',
-  'TTTTT#................................#TTTTT',
-  'TTTTT#.......T...#.RRRRR.#............#TTTTT',
-  'TTTTT#..T........#.RRRRR.#....,,,,,,,.#TTTTT',
-  'TTTTT#...........#.HHDHH.#....,,,,,,,.#TTTTT',
-  'TTTTT#...........#f.===.f#....,,,,,,,.#TTTTT',
-  'TTTTT#....T......#f.===.f#....,,,,,,,.#TTTTT',
-  'TTTTT#...........#...=...#....,,,,,,,.#TTTTT',
-  'TTTTT#...........####=####............#TTTTT',
-  'TTTTT#...............=................#TTTTT',
-  'TTTTT#...............=......########..#TTTTT',
-  'TTTTT#...T...........=......#......#..#TTTTT',
-  'TTTTT#........T......=......#.T....#..#TTTTT',
-  'TTTTT#...............=......#......#..#TTTTT',
-  'TTTTT#...............=................#TTTTT',
-  'TTTTT#.==============================.#TTTTT',
-  'TTTTT#.........................=......#TTTTT',
-  'TTTTT#.........................=......#TTTTT',
-  'TTTTT#..,,,,,,,,...............=......#TTTTT',
-  'TTTTT#..,,,,,,,,..........T....=.T....#TTTTT',
-  'TTTTT#..,,,,,,,,...............=......#TTTTT',
-  'TTTTT#..,,,,,,,,........T......=...T..#TTTTT',
-  'TTTTT#.........................=......#TTTTT',
-  'TTTTT##################################TTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT'
-];
 
 export interface TilePoint {
   col: number;
   row: number;
 }
-
-/** A rectangle of tiles where something happens. Empty for now; NPCs and activities come later. */
-export interface WorldZone {
-  id: string;
-  kind: 'npc' | 'encounter' | 'activity';
-  rect: TilePoint & { cols: number; rows: number };
-}
-
-export const WORLD_ZONES: readonly WorldZone[] = [];
 
 export interface WorldLayers {
   width: number;
@@ -215,12 +197,11 @@ export interface WorldLayers {
   obstacles: number[][];
 }
 
-export function buildWorldLayers(
-  rows: readonly string[] = WORLD_ROWS
-): WorldLayers {
+export function buildWorldLayers(rows: readonly string[]): WorldLayers {
   const height = rows.length;
   const width = rows[0]?.length ?? 0;
   const charAt = (col: number, row: number) => rows[row]?.[col];
+  const isRiver = (char: string) => char === 'W' || char === 'd';
   const isFence = (col: number, row: number) => charAt(col, row) === '#';
 
   const ground: number[][] = [];
@@ -241,7 +222,16 @@ export function buildWorldLayers(
       ground[row].push(
         entry.ground === WorldTile.Grass ? grassVariant(col, row) : entry.ground
       );
+      // The river's banks: its top row, and the sand along its bottom.
+      const above = charAt(col, row - 1);
       let obstacle: number | 'fence' = entry.obstacle ?? -1;
+      if (char === 'W') {
+        const isBank = above !== undefined && !isRiver(above);
+        obstacle = isBank ? WorldTile.WaterBank : waterVariant(col, row);
+        ground[row][col] = obstacle;
+      } else if (entry.ground === WorldTile.Sand && above === 'W') {
+        ground[row][col] = WorldTile.SandShore;
+      }
       if (obstacle === 'fence') {
         obstacle = fenceTile(
           (isFence(col, row - 1) ? FENCE_N : 0) |
@@ -266,14 +256,19 @@ export function grassVariant(col: number, row: number): WorldTile {
   return WorldTile.GrassD;
 }
 
+/** Mostly calm water, with ripples here and there (also stable per tile). */
+function waterVariant(col: number, row: number): WorldTile {
+  return grassVariant(col, row) === WorldTile.GrassB
+    ? WorldTile.Water
+    : WorldTile.WaterCalm;
+}
+
 export function isGrassTile(index: number): boolean {
   return GRASS_VARIANTS.includes(index);
 }
 
-export function findTile(
-  char: string,
-  rows: readonly string[] = WORLD_ROWS
-): TilePoint {
+/** The first tile of a kind in a map, reading from the top left. */
+export function findTile(char: string, rows: readonly string[]): TilePoint {
   for (let row = 0; row < rows.length; row++) {
     const col = rows[row].indexOf(char);
     if (col >= 0) return { col, row };
@@ -290,15 +285,6 @@ export function isBlockedTile(
   }
   return BLOCKING_TILES.includes(layers.obstacles[row][col]);
 }
-
-/** The house's front door; walking up into it goes back inside. */
-export const HOUSE_DOOR_TILE: TilePoint = findTile('D');
-
-/** Where the pet appears when it walks out of the house: just below the door. */
-export const WORLD_SPAWN_FROM_HOUSE: TilePoint = {
-  col: HOUSE_DOOR_TILE.col,
-  row: HOUSE_DOOR_TILE.row + 1
-};
 
 export function tileCenter({ col, row }: TilePoint): { x: number; y: number } {
   return {

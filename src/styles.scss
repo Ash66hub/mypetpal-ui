@@ -1,3 +1,4 @@
+@use '@fontsource/material-icons/index.css';
 @use 'ngx-toastr/toastr';
 @use './styles/retro-theme';
 @use './styles/material-retro-overrides';
@@ -24,6 +25,21 @@ button,
 textarea,
 select {
 	font-family: var(--retro-font-body);
+}
+
+mat-icon,
+.mat-icon,
+.material-icons {
+	font-family: 'Material Icons' !important;
+	font-weight: normal;
+	font-style: normal;
+	line-height: 1;
+	letter-spacing: normal;
+	text-transform: none;
+	white-space: nowrap;
+	word-wrap: normal;
+	direction: ltr;
+	-webkit-font-smoothing: antialiased;
 }
 
 app-root,

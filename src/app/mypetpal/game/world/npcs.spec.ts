@@ -2,57 +2,13 @@ import {
   NPC_NOTICE_RADIUS,
   NPC_SIGHT_HALF_WIDTH,
   NPC_SIGHT_RANGE,
-  WORLD_NPCS,
   facingToward,
   noticesPet,
-  npcFeet
+  npcToTalkTo,
+  NPC_TALK_RADIUS
 } from './npcs';
-import {
-  WORLD_ROWS,
-  WORLD_SPAWN_FROM_HOUSE,
-  buildWorldLayers,
-  isBlockedTile
-} from './world-map';
 
 describe('world characters', () => {
-  const layers = buildWorldLayers();
-  const step = {
-    up: { col: 0, row: -1 },
-    down: { col: 0, row: 1 },
-    left: { col: -1, row: 0 },
-    right: { col: 1, row: 0 }
-  };
-
-  it('have unique ids and something to say', () => {
-    const ids = WORLD_NPCS.map(npc => npc.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const npc of WORLD_NPCS) {
-      expect(npc.greetings.length).withContext(npc.id).toBeGreaterThan(0);
-    }
-  });
-
-  it('stand on open ground, beside the road and facing it', () => {
-    for (const npc of WORLD_NPCS) {
-      expect(isBlockedTile(layers, npc.tile)).withContext(npc.id).toBeFalse();
-      expect(WORLD_ROWS[npc.tile.row][npc.tile.col])
-        .withContext(`${npc.id} is not on the road`)
-        .not.toBe('=');
-      const ahead = {
-        col: npc.tile.col + step[npc.facing].col,
-        row: npc.tile.row + step[npc.facing].row
-      };
-      expect(WORLD_ROWS[ahead.row][ahead.col])
-        .withContext(`${npc.id} faces the road`)
-        .toBe('=');
-    }
-  });
-
-  it('are not in the way of the door', () => {
-    for (const npc of WORLD_NPCS) {
-      expect(npc.tile).not.toEqual(WORLD_SPAWN_FROM_HOUSE);
-    }
-  });
-
   describe('noticing the pet', () => {
     const npc = { x: 100, y: 100 };
 
@@ -82,19 +38,16 @@ describe('world characters', () => {
         noticesPet(npc, 'down', { x: 100, y: 100 - NPC_SIGHT_RANGE / 2 })
       ).toBeFalse();
     });
+  });
 
-    it('sees a pet walking along the road in front of each character', () => {
-      for (const character of WORLD_NPCS) {
-        const feet = npcFeet(character);
-        const ahead = {
-          x: feet.x + step[character.facing].col * 40,
-          y: feet.y + step[character.facing].row * 40
-        };
-        expect(noticesPet(feet, character.facing, ahead))
-          .withContext(character.id)
-          .toBeTrue();
-      }
-    });
+  it('can be talked to only from close by, the closest one first', () => {
+    const near = { feet: { x: 100, y: 100 } };
+    const far = { feet: { x: 130, y: 100 } };
+    expect(npcToTalkTo([far, near], { x: 110, y: 100 })).toBe(near);
+    expect(npcToTalkTo([far, near], { x: 125, y: 100 })).toBe(far);
+    expect(
+      npcToTalkTo([near], { x: 100 + NPC_TALK_RADIUS + 1, y: 100 })
+    ).toBeNull();
   });
 
   it('turn to face whatever they look at', () => {

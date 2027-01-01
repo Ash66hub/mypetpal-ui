@@ -148,35 +148,6 @@
     pointer-events: none;
 }
 
-.toast-notification {
-    position: fixed;
-    top: 172px;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: calc(100vw - 24px);
-    background: linear-gradient(180deg, #3d284f 0%, #2b1f3e 100%);
-    border: 2px solid #ff5667;
-    padding: 12px 24px;
-    border-radius: 8px;
-    color: #ffe4eb;
-    font-weight: 600;
-    font-size: 12px;
-    box-shadow: 0 4px 0 rgba(55, 10, 31, 0.7);
-    z-index: 3000;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-family: var(--retro-font-display);
-    text-transform: uppercase;
-    text-align: center;
-    letter-spacing: 0.03em;
-    animation: toastIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-
-    .warning-icon {
-        font-size: 18px;
-    }
-}
-
 .mobile-joystick-container {
     display: none;
 }
@@ -239,17 +210,5 @@
     to {
         opacity: 1;
         transform: translateY(0) scale(1);
-    }
-}
-
-@keyframes toastIn {
-    from {
-        opacity: 0;
-        transform: translate(-50%, 20px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translate(-50%, 0);
     }
 }

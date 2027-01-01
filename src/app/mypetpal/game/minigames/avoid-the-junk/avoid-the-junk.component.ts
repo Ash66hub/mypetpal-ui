@@ -1,7 +1,9 @@
 import { Component, OnInit, OnDestroy, AfterViewInit, NgZone, Output, EventEmitter, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import Phaser from 'phaser';
+import { MinigameResult } from '../minigame';
 import { AvoidTheJunkScene } from './avoid-the-junk-scene';
+import { firstValueFrom } from 'rxjs';
 import { MiniGameScoreService } from '../../../../core/services/mini-game-score.service';
 
 
@@ -16,10 +18,15 @@ export class AvoidTheJunkComponent implements OnInit, OnDestroy, AfterViewInit {
   @Input() petSprite: string = 'GoldenRetriever_spritesheet.png';
   @Input() musicEnabled: boolean = true;
   @Input() musicVolume: number = 0.5;
-  @Output() gameClosed = new EventEmitter<{ score: number, exp: number }>();
+  /** Closes the game as a win at this score; null to play for as long as you last. */
+  @Input() targetScore: number | null = null;
+  @Output() gameClosed = new EventEmitter<MinigameResult>();
 
   private phaserGame: Phaser.Game | null = null;
   public isMuted = false;
+  /** The EXP for each round played since the game was opened. */
+  private readonly awards: Promise<number>[] = [];
+  private hasReachedTarget = false;
 
   constructor(
     private ngZone: NgZone,
@@ -80,11 +87,23 @@ export class AvoidTheJunkComponent implements OnInit, OnDestroy, AfterViewInit {
 
         const scene = this.phaserGame?.scene.getScene('AvoidTheJunkScene') as AvoidTheJunkScene;
         if (scene) {
-          scene.events.on('game-exit', (data: any) => {
-            this.ngZone.run(() => {
-              this.gameClosed.emit(data);
-            });
+          scene.events.on('game-exit', ({ reachedTarget }: { reachedTarget: boolean }) => {
+            this.ngZone.run(() => this.close(reachedTarget));
           });
+
+          scene.events.on(
+            'round-finished',
+            ({
+              score,
+              reachedTarget
+            }: {
+              score: number;
+              reachedTarget?: boolean;
+            }) => {
+              if (reachedTarget) this.hasReachedTarget = true;
+              if (userId && score >= 100) this.awardExperience(userId, score);
+            }
+          );
 
           scene.events.on('save-high-score', (data: { score: number }) => {
             if (userId) {
@@ -98,10 +117,29 @@ export class AvoidTheJunkComponent implements OnInit, OnDestroy, AfterViewInit {
           petSprite: this.petSprite,
           musicVolume: this.musicVolume,
           isMuted: this.isMuted,
-          highScore: loadedHighScore
+          highScore: loadedHighScore,
+          targetScore: this.targetScore
         });
       });
     });
+  }
+
+  public close(reachedTarget = false): void {
+    this.gameClosed.emit({
+      exp: Promise.all(this.awards).then(awards =>
+        awards.reduce((sum, exp) => sum + exp, 0)
+      ),
+      reachedTarget: reachedTarget || this.hasReachedTarget
+    });
+  }
+
+  private awardExperience(userId: number, score: number): void {
+    const award = firstValueFrom(
+      this.miniGameScoreService.awardSaveTheJunkExperience(userId, score)
+    ).then(({ experience }) => experience);
+    // Whoever closes the game hears about a failure; until then nobody is listening for one.
+    award.catch(() => {});
+    this.awards.push(award);
   }
 
   public toggleMute(): void {

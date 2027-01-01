@@ -11,8 +11,8 @@ export const NPC_FACING_FRAMES = {
   left: 56
 } as const;
 
-export function npcTextureKey(npcId: string): string {
-  return `world-npc-${npcId}`;
+export function npcTextureKey(worldId: string, npcId: string): string {
+  return `world-npc-${worldId}-${npcId}`;
 }
 
 /**

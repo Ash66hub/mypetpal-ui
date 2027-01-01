@@ -34,12 +34,17 @@
       width: 68px;
       margin-right: -12px;
       background: linear-gradient(180deg, #ffcf73 0%, #ffb84d 100%) !important;
-      border-color: #ffd700;
       z-index: 10;
       
       .handle-icon {
         transform: scale(1.1);
       }
+    }
+
+    // Only for moving between the tabs with the keyboard (see onTabClick)
+    &:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: -5px;
     }
 
     .handle-icon {
@@ -59,6 +64,10 @@
 
     &.minigames-handle {
       background: linear-gradient(180deg, #ff9f43 0%, #ff6b6b 100%);
+    }
+
+    &.bag-handle {
+      background: linear-gradient(180deg, #9be37c 0%, #57b04a 100%);
     }
 
     &.social-handle {

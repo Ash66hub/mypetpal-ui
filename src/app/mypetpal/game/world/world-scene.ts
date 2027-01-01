@@ -8,7 +8,6 @@ import {
   FENCE_WOOD_BOTTOM,
   fenceColliders,
   isFenceTile,
-  WORLD_SPAWN_FROM_HOUSE,
   WORLD_TILE_SIZE,
   WorldLayers,
   WorldTile,
@@ -18,8 +17,11 @@ import {
   tileCenter
 } from './world-map';
 import {
+  WORLD_BEAT_MARKER_KEY,
   WORLD_LEAF_KEY,
   WORLD_TILESET_KEY,
+  applyHouseExterior,
+  ensureBeatMarkerTexture,
   ensureGrassEffects,
   ensureWorldTileset,
   setTallGrassLean
@@ -27,17 +29,20 @@ import {
 import {
   Facing,
   NPC_REGREET_MS,
-  WORLD_NPCS,
   WorldNpc,
   facingToward,
   noticesPet,
-  npcFeet
+  npcFeet,
+  npcToTalkTo
 } from './npcs';
 import {
   NPC_FACING_FRAMES,
   ensureNpcTexture,
   npcTextureKey
 } from './npc-sprites';
+import { createSleepCloud, sleepCloudBob } from '../services/bedtime';
+import type { StoryView, WorldContext, WorldFeature } from './world-feature';
+import type { WorldDefinition } from '../worlds/world-definition';
 
 export const WORLD_SCENE_KEY = 'WorldScene';
 
@@ -50,7 +55,15 @@ export const WORLD_EVENTS = {
   /** A character greeted the pet; payload is { npcId, text }. */
   NpcGreeted: 'world-npc-greeted',
   /** Pinch-to-zoom changed the camera zoom; payload is the new zoom number. */
-  ZoomChanged: 'world-zoom-changed'
+  ZoomChanged: 'world-zoom-changed',
+  /** The player wants to talk to a character close by; payload is { npcId }. */
+  TalkRequested: 'world-talk-requested',
+  /** The pet walked onto another tile; payload is a WorldTileEvent. */
+  TileEntered: 'world-tile-entered',
+  /** One of the world's features has taken the pet out of it. */
+  ExitReached: 'world-exit-reached',
+  /** The world has faded in, on arriving or coming back from the exit, and the player is in control. */
+  Ready: 'world-ready'
 } as const;
 
 /** Draws a speech bubble above `anchor` (the game passes ChatService.renderChatBubble). */
@@ -71,6 +84,8 @@ interface PlacedNpc {
   lastGreetAt: number;
   greetingCount: number;
   turnBack: Phaser.Time.TimerEvent | null;
+  /** The "Zzz" over someone who naps, showing while they're asleep. */
+  sleepCloud: Phaser.GameObjects.Image | null;
 }
 
 export interface WorldMovedEvent {
@@ -79,10 +94,19 @@ export interface WorldMovedEvent {
   stopped: boolean;
 }
 
+export interface WorldTileEvent {
+  tile: TilePoint;
+  /** The kind of ground it is, as a WorldTile. */
+  ground: number;
+}
+
 export interface WorldSceneData {
+  world: WorldDefinition;
+  /** Interior room key (`room1`, `room2`, `room3`) used to tint the house exterior to match. */
+  houseRoomKey?: string;
   /** Texture key of the pet's sprite sheet (already loaded by the house scene). */
   petTextureKey: string;
-  /** Where to put the pet (sprite position), or null to come out of the house's front door. */
+  /** Where to put the pet (sprite position), or null for the world's way in. */
   spawn: { x: number; y: number } | null;
   zoom: number;
   minZoom?: number;
@@ -92,6 +116,8 @@ export interface WorldSceneData {
   fadeMs: number;
   /** Joystick state at the moment the pet walked out, so a held joystick keeps walking. */
   joystick?: { direction: string | null; intensity: number };
+  /** Where the world's story is (see setStory). */
+  story?: StoryView;
   /** How to draw speech bubbles (for the characters' greetings). */
   renderBubble?: RenderBubble;
 }
@@ -101,6 +127,28 @@ const CHARACTER_DEPTH = 3;
 /** How long a character keeps looking at the pet after greeting it (ms). */
 const NPC_LOOK_MS = 3500;
 const NPC_SCALE = 0.9;
+/** Where the tail of a sleeping character's cloud is, from the middle of them (as in the house). */
+const SLEEP_CLOUD_X = 2.5;
+const SLEEP_CLOUD_HEIGHT = 10;
+/** A key press that ends a conversation mustn't start the next one (ms). */
+const TALK_AGAIN_MS = 300;
+/** In-world text is drawn this much bigger and scaled down, so it's sharp when zoomed in. */
+const LABEL_TEXT_SCALE = 0.125;
+const LABEL_DEPTH = 19;
+const TALK_PROMPT_TEXT_SIZE = 48;
+/** Touch screens, and any window narrow enough to show the joystick (see game-hud.component.scss). */
+const TOUCH_CONTROLS_QUERY = '(pointer: coarse), (max-width: 1024px)';
+const PICKUP_TEXT_SIZE = 72;
+/** Where a "+1" starts, above the middle of the pet, and how far it floats up (px). */
+const PICKUP_START_HEIGHT = 13;
+const PICKUP_RISE = 11;
+const PICKUP_MS = 1100;
+const CAMERA_LERP = 0.08;
+const NO_STORY: StoryView = {
+  beatNpcId: null,
+  isBeatMarked: false,
+  hasReached: () => false
+};
 
 /** Pet walking speed outside, in world px per second (matched to the in-house step pace). */
 const WALK_SPEED = 34;
@@ -167,9 +215,12 @@ const OCTANTS = [
   'left'
 ];
 
-/** Where the pet's sprite stands when it comes out of the house's front door. */
-export function doorSpawnPosition(): { x: number; y: number } {
-  const { x, y } = tileCenter(WORLD_SPAWN_FROM_HOUSE);
+/** Where the pet's sprite stands when it arrives in a world. */
+export function entryPosition({ entry }: Pick<WorldDefinition, 'entry'>): {
+  x: number;
+  y: number;
+} {
+  const { x, y } = tileCenter(entry);
   return { x, y: y - PET_FOOT_OFFSET };
 }
 
@@ -179,6 +230,7 @@ export function doorSpawnPosition(): { x: number; y: number } {
  */
 export function canSpawnAt(
   layers: WorldLayers,
+  npcs: readonly WorldNpc[],
   pos: { x: number; y: number }
 ): boolean {
   if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return false;
@@ -247,7 +299,7 @@ export function canSpawnAt(
     }
   }
 
-  for (const npc of WORLD_NPCS) {
+  for (const npc of npcs) {
     const feet = npcFeet(npc);
     const cx = feet.x;
     const cy = feet.y + NPC_BLOCKER_OFFSET_Y;
@@ -291,8 +343,10 @@ export function directionOf(dx: number, dy: number): string | null {
 }
 
 /**
- * The top-down overworld outside the pet's house. Free 8-way movement with arcade physics;
- * fences, trees and the house block the pet, and walking up into the front door goes back inside.
+ * The top-down overworld outside the pet's house, showing whichever world it's started with. Free
+ * 8-way movement with arcade physics; fences, trees and buildings block the pet, and walking up into
+ * a front door goes back inside. Anything particular to one world belongs in its definition or in a
+ * WorldFeature, not here.
  */
 export class WorldScene extends Phaser.Scene {
   private options!: WorldSceneData;
@@ -315,6 +369,8 @@ export class WorldScene extends Phaser.Scene {
   /** A copy of the fences drawn over the pet, shown around it only while it's behind a fence. */
   private fenceFront: Phaser.GameObjects.Image | null = null;
   private fenceFrontMask: Phaser.GameObjects.Graphics | null = null;
+  /** The same for characters standing in tall grass, who don't move. */
+  private npcGrassMasks: Phaser.GameObjects.Graphics[] = [];
   private tallGrassTiles: TilePoint[] = [];
   private isInGrass = false;
   private lastGrassTile: string | null = null;
@@ -326,6 +382,18 @@ export class WorldScene extends Phaser.Scene {
   /** Chat bubbles above the pet (drawn by ChatService.renderChatBubble). */
   readonly chatBubbles: Phaser.GameObjects.Container[] = [];
   private npcs: PlacedNpc[] = [];
+  private story: StoryView = NO_STORY;
+  private features: WorldFeature[] = [];
+  private lastTile: TilePoint | null = null;
+  private beatMarker: Phaser.GameObjects.Image | null = null;
+  private talkPrompt: Phaser.GameObjects.Container | null = null;
+  private talkPromptLabel: Phaser.GameObjects.Text | null = null;
+  private talkPromptBox: Phaser.GameObjects.Rectangle | null = null;
+  private talkTarget: PlacedNpc | null = null;
+  private isTalking = false;
+  private canTalkAt = 0;
+  /** One of the world's features has taken over from the player. */
+  private inCutscene = false;
 
   constructor() {
     super({ key: WORLD_SCENE_KEY });
@@ -345,6 +413,7 @@ export class WorldScene extends Phaser.Scene {
     this.grassFrontMask = null;
     this.fenceFront = null;
     this.fenceFrontMask = null;
+    this.npcGrassMasks = [];
     this.tallGrassTiles = [];
     this.isInGrass = false;
     this.lastGrassTile = null;
@@ -355,11 +424,22 @@ export class WorldScene extends Phaser.Scene {
     this.pinchStartZoom = data.zoom;
     this.chatBubbles.length = 0;
     this.npcs = [];
+    this.story = data.story ?? NO_STORY;
+    this.features = [];
+    this.lastTile = null;
+    this.beatMarker = null;
+    this.talkPrompt = null;
+    this.talkPromptLabel = null;
+    this.talkPromptBox = null;
+    this.talkTarget = null;
+    this.isTalking = false;
+    this.canTalkAt = 0;
+    this.inCutscene = false;
   }
 
   preload(): void {
-    // The characters are recoloured pets, so both pet sprite sheets are needed.
-    for (const sheet of new Set(WORLD_NPCS.map(npc => npc.look.sheet))) {
+    // The characters are recoloured pets, so their sprite sheets are needed.
+    for (const sheet of new Set(this.options.world.npcs.map(npc => npc.look.sheet))) {
       if (!this.textures.exists(sheet)) {
         this.load.spritesheet(sheet, `/assets/${sheet}.png`, {
           frameWidth: 32,
@@ -371,8 +451,10 @@ export class WorldScene extends Phaser.Scene {
 
   create(): void {
     ensureWorldTileset(this);
+    applyHouseExterior(this, this.options.houseRoomKey);
     ensureGrassEffects(this);
-    this.layers = buildWorldLayers();
+    ensureBeatMarkerTexture(this);
+    this.layers = buildWorldLayers(this.options.world.rows);
     this.tallGrassTiles = [];
     this.layers.ground.forEach((row, r) =>
       row.forEach((index, c) => {
@@ -444,9 +526,15 @@ export class WorldScene extends Phaser.Scene {
     );
 
     this.cursors = this.input.keyboard?.createCursorKeys() ?? null;
+    this.input.keyboard?.on('keydown-SPACE', () => this.requestTalk());
+    this.createStoryMarkers();
+    this.features = this.options.world.createFeatures?.() ?? [];
+    const context = this.createContext(pet);
+    for (const feature of this.features) feature.create(context);
+    this.setStory(this.story);
 
     const camera = this.cameras.main;
-    camera.setBackgroundColor('#1b5e20');
+    camera.setBackgroundColor(this.options.world.backgroundColor);
     camera.setBounds(
       0,
       0,
@@ -457,7 +545,7 @@ export class WorldScene extends Phaser.Scene {
     camera.setRoundPixels(false);
     camera.centerOn(pet.x, pet.y);
     this.setCameraLocked(this.cameraLocked);
-    camera.fadeIn(this.options.fadeMs);
+    this.fadeIn(this.options.fadeMs);
 
     this.setupTouchAndPanControls(camera);
 
@@ -474,7 +562,8 @@ export class WorldScene extends Phaser.Scene {
     if (pet) this.updateChatBubbles(pet, this.chatBubbles);
     for (const npc of this.npcs)
       this.updateChatBubbles(npc.sprite, npc.bubbles);
-    if (!pet || this.isLeaving) return;
+    this.updateSleepClouds();
+    if (!pet || this.isLeaving || this.isTalking || this.inCutscene) return;
     const body = pet.body as Phaser.Physics.Arcade.Body;
 
     let dx = 0;
@@ -516,6 +605,260 @@ export class WorldScene extends Phaser.Scene {
     this.updateFenceOcclusion();
     this.updateNpcs(time);
     pet.setDepth(characterDepth(pet.y + PET_FOOT_OFFSET));
+    this.updateTalkTarget();
+    this.updateTile();
+    for (const feature of this.features) feature.update?.();
+  }
+
+  // ----- The story -----
+
+  /** Something like a boat trip is on, which nothing should interrupt. */
+  get isInCutscene(): boolean {
+    return this.inCutscene;
+  }
+
+  /** Shows where the story is: a "!" over who to talk to next, and whatever the features show. */
+  setStory(story: StoryView): void {
+    this.story = story;
+    this.updateBeatMarker();
+    for (const feature of this.features) feature.storyChanged?.();
+  }
+
+  private updateBeatMarker(): void {
+    const npc = this.npcs.find(({ def }) => def.id === this.story.beatNpcId);
+    this.beatMarker?.setVisible(
+      !!npc && this.story.isBeatMarked && !this.isTalking
+    );
+    if (npc) this.beatMarker?.setPosition(npc.sprite.x, npc.sprite.y - 19);
+  }
+
+  /** Holds the pet still, facing whoever it's talking to, until the conversation is over. */
+  setTalking(talking: boolean): void {
+    if (this.isTalking === talking) return;
+    this.isTalking = talking;
+    this.updateBeatMarker();
+    if (!talking) {
+      this.canTalkAt = this.time.now + TALK_AGAIN_MS;
+      return;
+    }
+    this.stopPet();
+    this.talkPrompt?.setVisible(false);
+    const npc = this.talkTarget;
+    const pet = this.pet;
+    if (!npc || !pet) return;
+    npc.sleepCloud?.setVisible(false);
+    this.turnNpcTo(npc, { x: pet.x, y: pet.y + PET_FOOT_OFFSET });
+    for (const bubble of npc.bubbles) bubble.setVisible(false);
+  }
+
+  /** Brings the pet back from the exit to wherever it left from. */
+  returnFromExit(fadeMs: number): void {
+    if (!this.inCutscene) return;
+    this.fadeOutThen(fadeMs, () => {
+      for (const feature of this.features) feature.returnFromExit?.();
+      this.fadeIn(fadeMs);
+    });
+  }
+
+  /** Floats a "+" and what the pet just picked up off the top of its head. */
+  showPickup(icon: string): void {
+    const pet = this.pet;
+    if (!pet) return;
+    const label = this.createLabel(`+${icon}`, PICKUP_TEXT_SIZE, '#ffffff')
+      .setStroke('#3a2410', 12)
+      .setPadding(12)
+      .setPosition(pet.x, pet.y - PICKUP_START_HEIGHT)
+      .setDepth(LABEL_DEPTH);
+    this.tweens.add({
+      targets: label,
+      y: label.y - PICKUP_RISE,
+      alpha: { value: 0, ease: 'Cubic.easeIn' },
+      duration: PICKUP_MS,
+      ease: 'Cubic.easeOut',
+      onComplete: () => label.destroy()
+    });
+  }
+
+  /** What this world's features get to work with. */
+  private createContext(pet: Phaser.Physics.Arcade.Sprite): WorldContext {
+    const currentStory = () => this.story;
+    return {
+      scene: this,
+      layers: this.layers,
+      pet,
+      get story() {
+        return currentStory();
+      },
+      petFeet: () => ({ x: pet.x, y: pet.y + PET_FOOT_OFFSET }),
+      petTile: () => tileAt(pet.x, pet.y + PET_FOOT_OFFSET),
+      animatePet: animation => this.playAnimation(animation),
+      beginCutscene: (lookAheadY = 0) => this.beginCutscene(pet, lookAheadY),
+      endCutscene: petTile => this.endCutscene(pet, petTile),
+      reachExit: () => this.events.emit(WORLD_EVENTS.ExitReached)
+    };
+  }
+
+  private beginCutscene(
+    pet: Phaser.Physics.Arcade.Sprite,
+    lookAheadY: number
+  ): void {
+    // Saved as being where it was, so a reload part-way leaves the pet somewhere it can stand.
+    this.stopPet();
+    this.inCutscene = true;
+    this.talkPrompt?.setVisible(false);
+    this.shadow?.setVisible(false);
+    (pet.body as Phaser.Physics.Arcade.Body).enable = false;
+    this.cameras.main.startFollow(
+      pet,
+      false,
+      CAMERA_LERP,
+      CAMERA_LERP,
+      0,
+      -lookAheadY
+    );
+  }
+
+  private endCutscene(
+    pet: Phaser.Physics.Arcade.Sprite,
+    petTile: TilePoint
+  ): void {
+    const feet = tileCenter(petTile);
+    (pet.body as Phaser.Physics.Arcade.Body).enable = true;
+    pet.setPosition(feet.x, feet.y - PET_FOOT_OFFSET);
+    pet.setDepth(characterDepth(feet.y));
+    this.shadow?.setVisible(true).setPosition(feet.x, feet.y);
+    this.inCutscene = false;
+    this.cameras.main.setFollowOffset(0, 0);
+    this.setCameraLocked(this.cameraLocked);
+    this.cameras.main.centerOn(pet.x, pet.y);
+    this.reportMove(true);
+  }
+
+  private createStoryMarkers(): void {
+    this.beatMarker = this.add
+      .image(0, 0, WORLD_BEAT_MARKER_KEY)
+      .setScale(0.6)
+      .setDepth(LABEL_DEPTH)
+      .setVisible(false);
+    this.tweens.add({
+      targets: this.beatMarker,
+      scale: 0.72,
+      duration: 480,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
+
+    const label = this.createLabel('', TALK_PROMPT_TEXT_SIZE, '#ffe9b4')
+      .setFontFamily("'Nunito', 'Trebuchet MS', sans-serif")
+      .setFontStyle('800');
+    const box = this.add
+      .rectangle(0, 0, 1, 1, 0x22295c, 0.95)
+      .setStrokeStyle(0.8, 0x0c102d)
+      .setInteractive({ useHandCursor: true });
+    box.on('pointerdown', () => this.requestTalk());
+    this.talkPromptLabel = label;
+    this.talkPromptBox = box;
+    this.talkPrompt = this.add
+      .container(0, 0, [box, label])
+      .setDepth(LABEL_DEPTH)
+      .setVisible(false);
+
+    for (const npc of this.npcs) {
+      npc.sprite.setInteractive({ useHandCursor: true });
+      npc.sprite.on('pointerdown', () => {
+        if (npc === this.talkTarget) this.requestTalk();
+      });
+    }
+  }
+
+  private createLabel(
+    text: string,
+    size: number,
+    color: string
+  ): Phaser.GameObjects.Text {
+    return this.add
+      .text(0, 0, text, {
+        fontFamily: "'Press Start 2P', 'Quicksand', sans-serif",
+        fontSize: `${size}px`,
+        color
+      })
+      .setOrigin(0.5)
+      .setScale(LABEL_TEXT_SCALE);
+  }
+
+  /** Says how to talk on this device. Checked each time, as a window can change size. */
+  private updateTalkPromptText(): void {
+    const label = this.talkPromptLabel;
+    const box = this.talkPromptBox;
+    if (!label || !box) return;
+    label.setText(
+      window.matchMedia(TOUCH_CONTROLS_QUERY).matches
+        ? 'Tap to speak'
+        : 'Space: Talk'
+    );
+    box.setSize(label.displayWidth + 8, label.displayHeight + 3);
+    box.setOrigin(0.5);
+    // The area that can be tapped doesn't follow the box's size by itself.
+    (box.input?.hitArea as Phaser.Geom.Rectangle | undefined)?.setSize(
+      box.width,
+      box.height
+    );
+  }
+
+  private updateTalkTarget(): void {
+    const pet = this.pet;
+    if (!pet) return;
+    const target = npcToTalkTo(this.npcs, {
+      x: pet.x,
+      y: pet.y + PET_FOOT_OFFSET
+    });
+    if (target && target !== this.talkTarget) this.updateTalkPromptText();
+    this.talkTarget = target;
+    this.talkPrompt?.setVisible(!!target);
+    if (target) {
+      this.talkPrompt?.setPosition(target.feet.x, target.feet.y + 9);
+    }
+  }
+
+  private requestTalk(): void {
+    if (
+      !this.talkTarget ||
+      this.isTalking ||
+      this.isLeaving ||
+      this.inCutscene ||
+      this.time.now < this.canTalkAt
+    ) {
+      return;
+    }
+    this.events.emit(WORLD_EVENTS.TalkRequested, {
+      npcId: this.talkTarget.def.id
+    });
+  }
+
+  /** Lets the story know about each new tile the pet walks onto, as there may be something there. */
+  private updateTile(): void {
+    const pet = this.pet;
+    if (!pet) return;
+    const tile = tileAt(pet.x, pet.y + PET_FOOT_OFFSET);
+    const last = this.lastTile;
+    this.lastTile = tile;
+    if (!last || (last.col === tile.col && last.row === tile.row)) return;
+    const event: WorldTileEvent = {
+      tile,
+      ground: this.layers.ground[tile.row]?.[tile.col] ?? -1
+    };
+    this.events.emit(WORLD_EVENTS.TileEntered, event);
+  }
+
+  private stopPet(): void {
+    (this.pet?.body as Phaser.Physics.Arcade.Body | undefined)?.setVelocity(
+      0,
+      0
+    );
+    this.playAnimation('idle');
+    this.wasMoving = false;
+    this.reportMove(true);
   }
 
   /** Mobile joystick input, forwarded by the game component. */
@@ -530,9 +873,10 @@ export class WorldScene extends Phaser.Scene {
   setCameraLocked(locked: boolean): void {
     this.cameraLocked = locked;
     const camera = this.cameras.main;
-    if (!camera || !this.pet) return;
+    // Cutscenes have the camera to themselves; the lock applies again afterwards.
+    if (!camera || !this.pet || this.inCutscene) return;
     if (locked) {
-      camera.startFollow(this.pet, false, 0.08, 0.08);
+      camera.startFollow(this.pet, false, CAMERA_LERP, CAMERA_LERP);
     } else {
       camera.stopFollow();
     }
@@ -573,6 +917,14 @@ export class WorldScene extends Phaser.Scene {
       0
     );
     this.playAnimation('idle');
+  }
+
+  private fadeIn(durationMs: number): void {
+    const camera = this.cameras.main;
+    camera.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () =>
+      this.events.emit(WORLD_EVENTS.Ready)
+    );
+    camera.fadeIn(durationMs);
   }
 
   fadeOutThen(durationMs: number, done: () => void): void {
@@ -633,8 +985,9 @@ export class WorldScene extends Phaser.Scene {
   /** Puts the characters on the map; returns their blocking boxes. */
   private createNpcs(): Phaser.GameObjects.Zone[] {
     const blockers: Phaser.GameObjects.Zone[] = [];
-    for (const def of WORLD_NPCS) {
-      const key = npcTextureKey(def.id);
+    const { id: worldId, npcs } = this.options.world;
+    for (const def of npcs) {
+      const key = npcTextureKey(worldId, def.id);
       ensureNpcTexture(this, key, def.look);
       if (!this.textures.exists(key)) continue;
       const feet = npcFeet(def);
@@ -642,7 +995,11 @@ export class WorldScene extends Phaser.Scene {
         .sprite(feet.x, feet.y - PET_FOOT_OFFSET, key)
         .setScale(NPC_SCALE)
         .setDepth(characterDepth(feet.y));
-      this.add.ellipse(feet.x, feet.y, 14, 5, 0x000000, 0.18).setDepth(2);
+      if (this.layers.ground[def.tile.row][def.tile.col] === WorldTile.TallGrass) {
+        this.coverWithGrass(feet);
+      } else {
+        this.add.ellipse(feet.x, feet.y, 14, 5, 0x000000, 0.18).setDepth(2);
+      }
       const npc: PlacedNpc = {
         def,
         sprite,
@@ -651,7 +1008,8 @@ export class WorldScene extends Phaser.Scene {
         noticing: false,
         lastGreetAt: -Infinity,
         greetingCount: 0,
-        turnBack: null
+        turnBack: null,
+        sleepCloud: def.naps ? createSleepCloud(this) : null
       };
       this.faceNpc(npc, def.facing);
       this.npcs.push(npc);
@@ -668,6 +1026,29 @@ export class WorldScene extends Phaser.Scene {
     return blockers;
   }
 
+  /** Hides the legs of a character standing in tall grass, the same way as the pet's. */
+  private coverWithGrass(feet: { x: number; y: number }): void {
+    const mask = this.make.graphics({}, false);
+    this.drawGrassCover(mask, feet.x, feet.y);
+    this.npcGrassMasks.push(mask);
+    // Just in front of the character, but still behind a pet that's further forward.
+    this.add
+      .image(0, 0, LAYER_KEYS.grassFront)
+      .setOrigin(0)
+      .setDepth(characterDepth(feet.y + 0.5))
+      .setMask(mask.createGeometryMask());
+  }
+
+  private updateSleepClouds(): void {
+    const bob = sleepCloudBob(this);
+    for (const { sprite, sleepCloud } of this.npcs) {
+      sleepCloud?.setPosition(
+        sprite.x + SLEEP_CLOUD_X,
+        sprite.y - SLEEP_CLOUD_HEIGHT + bob
+      );
+    }
+  }
+
   /** Characters say hi when the pet comes close or walks into their line of sight. */
   private updateNpcs(time: number): void {
     const pet = this.pet;
@@ -675,9 +1056,13 @@ export class WorldScene extends Phaser.Scene {
     const petFeet = { x: pet.x, y: pet.y + PET_FOOT_OFFSET };
     for (const npc of this.npcs) {
       const noticed = noticesPet(npc.feet, npc.def.facing, petFeet);
+      if (!noticed) npc.sleepCloud?.setVisible(true);
+      // Someone with something to tell the pet doesn't do small talk.
       if (
         noticed &&
+        !npc.sleepCloud?.visible &&
         !npc.noticing &&
+        npc.def.id !== this.story.beatNpcId &&
         time - npc.lastGreetAt >= NPC_REGREET_MS
       ) {
         this.greet(npc, petFeet, time);
@@ -696,7 +1081,13 @@ export class WorldScene extends Phaser.Scene {
     const text = `${npc.def.name}: ${greetings[npc.greetingCount % greetings.length]}`;
     npc.greetingCount++;
 
-    // Turn to look at the pet while saying hi, then look back the way they were facing.
+    this.turnNpcTo(npc, petFeet);
+    this.options.renderBubble?.(this, text, npc.sprite, npc.bubbles);
+    this.events.emit(WORLD_EVENTS.NpcGreeted, { npcId: npc.def.id, text });
+  }
+
+  /** A character turns to look at the pet, then after a while back the way they were facing. */
+  private turnNpcTo(npc: PlacedNpc, petFeet: { x: number; y: number }): void {
     this.faceNpc(
       npc,
       facingToward(petFeet.x - npc.feet.x, petFeet.y - npc.feet.y)
@@ -706,9 +1097,6 @@ export class WorldScene extends Phaser.Scene {
       npc.turnBack = null;
       this.faceNpc(npc, npc.def.facing);
     });
-
-    this.options.renderBubble?.(this, text, npc.sprite, npc.bubbles);
-    this.events.emit(WORLD_EVENTS.NpcGreeted, { npcId: npc.def.id, text });
   }
 
   /** Facing down, characters breathe (the idle animation); other ways they stand still. */
@@ -800,9 +1188,7 @@ export class WorldScene extends Phaser.Scene {
   ): Phaser.GameObjects.Image {
     const widthPx = this.layers.width * WORLD_TILE_SIZE;
     const heightPx = this.layers.height * WORLD_TILE_SIZE;
-    const texture = this.textures.exists(key)
-      ? (this.textures.get(key) as Phaser.Textures.CanvasTexture)
-      : this.textures.createCanvas(key, widthPx, heightPx);
+    const texture = this.layerTexture(key, widthPx, heightPx);
     if (!texture) throw new Error(`Could not create world canvas ${key}`);
 
     const tileset = this.textures
@@ -830,6 +1216,20 @@ export class WorldScene extends Phaser.Scene {
     );
     texture.refresh();
     return this.add.image(0, 0, key).setOrigin(0);
+  }
+
+  /** Reuses the canvas from last time, unless that was for a world of another size. */
+  private layerTexture(
+    key: string,
+    width: number,
+    height: number
+  ): Phaser.Textures.CanvasTexture | null {
+    if (this.textures.exists(key)) {
+      const texture = this.textures.get(key) as Phaser.Textures.CanvasTexture;
+      if (texture.width === width && texture.height === height) return texture;
+      this.textures.remove(key);
+    }
+    return this.textures.createCanvas(key, width, height);
   }
 
   private refreshTallGrassOnBakedLayers(): void {
@@ -864,15 +1264,16 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  /** A saved position if the pet can stand there, otherwise just outside the front door. */
+  /** A saved position if the pet can stand there, otherwise the world's way in. */
   private resolveSpawn(saved: { x: number; y: number } | null): {
     x: number;
     y: number;
   } {
-    if (saved && canSpawnAt(this.layers, saved)) {
+    const { world } = this.options;
+    if (saved && canSpawnAt(this.layers, world.npcs, saved)) {
       return saved;
     }
-    return doorSpawnPosition();
+    return entryPosition(world);
   }
 
   private destroyDetachedMasks(): void {
@@ -880,6 +1281,8 @@ export class WorldScene extends Phaser.Scene {
     this.fenceFront?.clearMask(true);
     this.grassFrontMask?.destroy();
     this.fenceFrontMask?.destroy();
+    for (const mask of this.npcGrassMasks) mask.destroy();
+    this.npcGrassMasks = [];
     this.grassFrontMask = null;
     this.fenceFrontMask = null;
   }
@@ -946,7 +1349,7 @@ export class WorldScene extends Phaser.Scene {
       }
 
       // With the camera unlocked, dragging pans around the world.
-      if (this.cameraLocked || !pointer.isDown) return;
+      if (this.cameraLocked || this.inCutscene || !pointer.isDown) return;
       camera.scrollX -= (pointer.x - pointer.prevPosition.x) / camera.zoom;
       camera.scrollY -= (pointer.y - pointer.prevPosition.y) / camera.zoom;
     });

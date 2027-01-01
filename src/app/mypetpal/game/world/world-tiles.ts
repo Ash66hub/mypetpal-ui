@@ -51,7 +51,17 @@ const C = {
   trunk: '#5d4037',
   flowerRed: '#e74c3c',
   flowerYellow: '#f9d71c',
-  flowerWhite: '#fdfdfd'
+  flowerWhite: '#fdfdfd',
+  water: '#3d8fd1',
+  waterDark: '#2f78b8',
+  waterLight: '#6bb4e8',
+  foam: '#d8f1fb',
+  bank: '#8a6a3c',
+  sand: '#f0d898',
+  sandDark: '#dcbf78',
+  sandLight: '#fae9bb',
+  sandWet: '#cfae6c',
+  coconut: '#6d4526'
 } as const;
 
 /** A single blade of grass kicked up while walking through tall grass. */
@@ -95,7 +105,95 @@ type Paint = (
   h?: number
 ) => void;
 
-function drawTile(ctx: CanvasRenderingContext2D, tile: WorldTile): void {
+/** Exterior house paint palettes loosely matched to the interior room art (room1..room3). */
+export interface HouseExteriorPalette {
+  roof: string;
+  roofDark: string;
+  roofLight: string;
+  wall: string;
+  wallDark: string;
+  door: string;
+  doorDark: string;
+}
+
+const DEFAULT_HOUSE_EXTERIOR: HouseExteriorPalette = {
+  roof: C.roof,
+  roofDark: C.roofDark,
+  roofLight: C.roofLight,
+  wall: C.wall,
+  wallDark: C.wallDark,
+  door: C.door,
+  doorDark: C.doorDark
+};
+
+export const HOUSE_EXTERIORS: Readonly<Record<string, HouseExteriorPalette>> = {
+  // Mint / sage walls with white curtains & warm wood floor
+  room1: {
+    roof: '#c0392b',
+    roofDark: '#8e2a1f',
+    roofLight: '#e05a48',
+    wall: '#b8d8c6',
+    wallDark: '#8fb49f',
+    door: '#7a4a26',
+    doorDark: '#4f2e16'
+  },
+  // Warm terracotta walls & clay tile floor
+  room2: {
+    roof: '#7f3b26',
+    roofDark: '#582516',
+    roofLight: '#a4543a',
+    wall: '#d6885c',
+    wallDark: '#a65f3a',
+    door: '#5c3520',
+    doorDark: '#3a1f11'
+  },
+  // Deep navy walls with mustard-gold curtains & dark wood floor
+  room3: {
+    roof: '#384252',
+    roofDark: '#222933',
+    roofLight: '#536175',
+    wall: '#315575',
+    wallDark: '#1e384f',
+    door: '#9b7028',
+    doorDark: '#6a4a16'
+  }
+};
+
+export function houseExteriorFor(roomKey?: string): HouseExteriorPalette {
+  return (roomKey && HOUSE_EXTERIORS[roomKey]) || DEFAULT_HOUSE_EXTERIOR;
+}
+
+/**
+ * Redraws the house's roof, wall and door tiles on the shared tileset so the exterior loosely
+ * matches the player's chosen interior room (`room1`, `room2`, or `room3`).
+ */
+export function applyHouseExterior(
+  scene: Phaser.Scene,
+  roomKey?: string
+): void {
+  const texture = scene.textures.get(
+    WORLD_TILESET_KEY
+  ) as Phaser.Textures.CanvasTexture;
+  const ctx = texture?.getContext?.();
+  if (!ctx) return;
+  const palette = houseExteriorFor(roomKey);
+  ctx.imageSmoothingEnabled = false;
+  for (const tile of [WorldTile.Roof, WorldTile.Wall, WorldTile.Door]) {
+    const left = tile * WORLD_TILE_SIZE;
+    ctx.clearRect(left, 0, WORLD_TILE_SIZE, WORLD_TILE_SIZE);
+    ctx.save();
+    ctx.translate(left, 0);
+    drawTile(ctx, tile, palette);
+    ctx.restore();
+  }
+  texture.refresh();
+}
+
+function drawTile(
+  ctx: CanvasRenderingContext2D,
+  tile: WorldTile,
+  house: HouseExteriorPalette = DEFAULT_HOUSE_EXTERIOR
+): void {
   const px: Paint = (x, y, color, w = 1, h = 1) => {
     ctx.fillStyle = color;
     ctx.fillRect(x * ART_PX, y * ART_PX, w * ART_PX, h * ART_PX);
@@ -157,20 +255,20 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: WorldTile): void {
       break;
 
     case WorldTile.Roof:
-      px(0, 0, C.roof, ART_GRID, ART_GRID);
+      px(0, 0, house.roof, ART_GRID, ART_GRID);
       for (let y = 3; y < ART_GRID; y += 4) {
-        px(0, y, C.roofDark, ART_GRID, 1);
+        px(0, y, house.roofDark, ART_GRID, 1);
         for (let x = y % 8 === 3 ? 0 : 4; x < ART_GRID; x += 8) {
-          px(x, y - 3, C.roofDark, 1, 3);
+          px(x, y - 3, house.roofDark, 1, 3);
         }
       }
-      px(0, 0, C.roofLight, ART_GRID, 1);
+      px(0, 0, house.roofLight, ART_GRID, 1);
       break;
 
     case WorldTile.Wall:
-      px(0, 0, C.wall, ART_GRID, ART_GRID);
-      px(0, 0, C.roofDark, ART_GRID, 2); // shadow under the eaves
-      px(0, 14, C.wallDark, ART_GRID, 2);
+      px(0, 0, house.wall, ART_GRID, ART_GRID);
+      px(0, 0, house.roofDark, ART_GRID, 2); // shadow under the eaves
+      px(0, 14, house.wallDark, ART_GRID, 2);
       // A window.
       px(4, 4, C.woodDark, 8, 8);
       px(5, 5, C.window, 6, 6);
@@ -180,10 +278,10 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: WorldTile): void {
       break;
 
     case WorldTile.Door:
-      px(0, 0, C.wall, ART_GRID, ART_GRID);
-      px(0, 0, C.roofDark, ART_GRID, 2);
-      px(3, 3, C.doorDark, 10, 13);
-      px(4, 4, C.door, 8, 12);
+      px(0, 0, house.wall, ART_GRID, ART_GRID);
+      px(0, 0, house.roofDark, ART_GRID, 2);
+      px(3, 3, house.doorDark, 10, 13);
+      px(4, 4, house.door, 8, 12);
       px(4, 4, C.woodLight, 8, 1);
       px(10, 10, C.knob);
       break;
@@ -200,7 +298,79 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: WorldTile): void {
       px(5, 3, C.leavesLight, 3, 2);
       px(9, 5, C.leavesLight, 2, 2);
       break;
+
+    case WorldTile.Water:
+      drawWater(px);
+      break;
+
+    case WorldTile.WaterCalm:
+      px(0, 0, C.water, ART_GRID, ART_GRID);
+      break;
+
+    case WorldTile.WaterBank:
+      px(0, 0, C.water, ART_GRID, ART_GRID);
+      // The meadow's edge drops into the river.
+      px(0, 0, C.grassDark, ART_GRID, 1);
+      px(0, 1, C.bank, ART_GRID, 2);
+      px(0, 3, C.waterDark, ART_GRID, 1);
+      for (const x of [2, 7, 13]) px(x, 1, C.grassDark);
+      break;
+
+    case WorldTile.Dock:
+      px(0, 0, C.water, ART_GRID, ART_GRID);
+      for (let y = 0; y < ART_GRID; y += 4) {
+        px(1, y, C.woodLight, 14, 1);
+        px(1, y + 1, C.wood, 14, 2);
+        px(1, y + 3, C.woodDark, 14, 1);
+      }
+      for (const x of [1, 13]) px(x, 6, C.woodDark, 2, 3);
+      break;
+
+    case WorldTile.Sand:
+      px(0, 0, C.sand, ART_GRID, ART_GRID);
+      speckle(9, [C.sandDark, C.sandLight]);
+      break;
+
+    case WorldTile.SandShore:
+      px(0, 0, C.sand, ART_GRID, ART_GRID);
+      speckle(7, [C.sandDark, C.sandLight]);
+      px(0, 0, C.water, ART_GRID, 1);
+      px(0, 1, C.foam, ART_GRID, 1);
+      px(2, 2, C.foam, 4, 1);
+      px(10, 2, C.foam, 3, 1);
+      px(0, 3, C.sandWet, ART_GRID, 1);
+      break;
+
+    case WorldTile.Palm:
+      // Transparent around the palm so the sand below shows through.
+      px(5, 14, 'rgba(0,0,0,0.18)', 7, 1);
+      px(7, 6, C.woodDark, 2, 9);
+      px(7, 7, C.woodLight, 1, 1);
+      px(7, 10, C.woodLight, 1, 1);
+      px(7, 13, C.woodLight, 1, 1);
+      px(2, 3, C.leavesDark, 12, 2);
+      px(1, 5, C.leavesDark, 3, 2);
+      px(12, 5, C.leavesDark, 3, 2);
+      px(4, 1, C.leavesDark, 3, 2);
+      px(9, 1, C.leavesDark, 3, 2);
+      px(3, 3, C.leavesLight, 4, 1);
+      px(9, 3, C.leavesLight, 4, 1);
+      px(6, 2, C.leaves, 4, 3);
+      px(6, 5, C.coconut);
+      px(9, 5, C.coconut);
+      break;
   }
+}
+
+/** River water: still, with a few ripples (WorldScene adds the moving glints). */
+function drawWater(px: Paint): void {
+  px(0, 0, C.water, ART_GRID, ART_GRID);
+  px(2, 4, C.waterDark, 5, 1);
+  px(10, 7, C.waterDark, 4, 1);
+  px(4, 11, C.waterDark, 4, 1);
+  px(12, 14, C.waterDark, 3, 1);
+  px(3, 3, C.waterLight, 3, 1);
+  px(11, 6, C.waterLight, 2, 1);
 }
 
 /** A fence piece whose rails run only towards the neighbouring fence tiles in `mask`. */
@@ -409,4 +579,70 @@ export function ensureGrassEffects(scene: Phaser.Scene): void {
       texture.refresh();
     }
   }
+}
+
+/** A little wooden rowing boat seen from above, its bow towards the far bank. */
+export const WORLD_BOAT_KEY = 'world-boat';
+
+/** Half the boat's width at each row, stern to bow, in art px. */
+const BOAT_HALF_WIDTHS = [4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 5, 5, 4, 3, 2, 1];
+
+export function ensureBoatTexture(scene: Phaser.Scene): void {
+  if (scene.textures.exists(WORLD_BOAT_KEY)) return;
+  const width = 14;
+  const texture = scene.textures.createCanvas(
+    WORLD_BOAT_KEY,
+    width * ART_PX,
+    BOAT_HALF_WIDTHS.length * ART_PX
+  );
+  if (!texture) return;
+  const ctx = texture.getContext();
+  const px: Paint = (x, y, color, w = 1, h = 1) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x * ART_PX, y * ART_PX, w * ART_PX, h * ART_PX);
+  };
+  const middle = width / 2;
+  const last = BOAT_HALF_WIDTHS.length - 1;
+  // Darker mahogany wood so the boat stands out clearly from the dock planks.
+  const boatDark = '#3a2010';
+  const boatMid = '#5c331a';
+  const boatLight = '#7c4726';
+  BOAT_HALF_WIDTHS.forEach((half, y) => {
+    px(middle - half, y, boatDark, half * 2);
+    if (half > 1) px(middle - half + 1, y, boatLight, half * 2 - 2);
+    if (half > 2 && y > 0 && y < last) {
+      px(middle - half + 2, y, boatMid, half * 2 - 4);
+    }
+  });
+  // Seats, and the seams between the planks.
+  px(middle - 4, 2, boatLight, 8, 1);
+  px(middle - 4, 3, boatDark, 8, 1);
+  px(middle - 4, 10, boatLight, 8, 1);
+  px(middle - 4, 11, boatDark, 8, 1);
+  px(middle - 2, 5, boatDark, 1, 4);
+  px(middle + 1, 5, boatDark, 1, 4);
+  texture.refresh();
+}
+
+/** The "!" over a character who has something to tell the pet. */
+export const WORLD_BEAT_MARKER_KEY = 'world-beat-marker';
+
+export function ensureBeatMarkerTexture(scene: Phaser.Scene): void {
+  if (scene.textures.exists(WORLD_BEAT_MARKER_KEY)) return;
+  const texture = scene.textures.createCanvas(
+    WORLD_BEAT_MARKER_KEY,
+    4 * ART_PX,
+    10 * ART_PX
+  );
+  if (!texture) return;
+  const ctx = texture.getContext();
+  const px: Paint = (x, y, color, w = 1, h = 1) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x * ART_PX, y * ART_PX, w * ART_PX, h * ART_PX);
+  };
+  px(0, 0, C.doorDark, 4, 10);
+  px(1, 1, C.flowerYellow, 2, 5);
+  px(1, 1, C.flowerWhite, 1, 2);
+  px(1, 7, C.flowerYellow, 2, 2);
+  texture.refresh();
 }

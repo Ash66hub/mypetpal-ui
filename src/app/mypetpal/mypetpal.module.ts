@@ -13,6 +13,9 @@ import { ProfileComponent } from './feature/profile/profile.component';
 import { DecorPanelComponent } from './feature/decor-panel/decor-panel.component';
 import { LevelBarComponent } from './feature/level-bar/level-bar.component';
 import { GameHudComponent } from './game/components/game-hud/game-hud.component';
+import { GameToastComponent } from './game/components/game-toast/game-toast.component';
+import { StoryDialogueComponent } from './game/components/story-dialogue/story-dialogue.component';
+import { WorldExitCardComponent } from './game/components/world-exit-card/world-exit-card.component';
 import { GameTutorialOverlayComponent } from './game/components/game-tutorial-overlay/game-tutorial-overlay.component';
 import { GameChatControlsComponent } from './game/components/game-chat-controls/game-chat-controls.component';
 import { GameSidePanelsComponent } from './game/components/game-side-panels/game-side-panels.component';
@@ -38,6 +41,9 @@ import { RoomPickerComponent } from './feature/pet/room-picker/room-picker.compo
     DecorPanelComponent,
     GameHudComponent,
     GameTutorialOverlayComponent,
+    StoryDialogueComponent,
+    GameToastComponent,
+    WorldExitCardComponent,
     GameChatControlsComponent,
     GameSidePanelsComponent,
     AvoidTheJunkComponent,

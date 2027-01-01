@@ -1,0 +1,47 @@
+<div class="bag-panel">
+  <div class="panel-header">
+    <h3>Bag</h3>
+    <p>Things you've found on your adventures</p>
+  </div>
+
+  <div class="items">
+    @for (id of carried; track id) {
+      <div class="item" [attr.data-item]="id">
+        <div class="item-icon" aria-hidden="true">{{ items[id].icon }}</div>
+        <div class="item-info">
+          <span class="item-name">{{ items[id].name }}</span>
+          <span class="item-desc">{{ items[id].description }}</span>
+        </div>
+        @if ((items[id].maxQuantity ?? 1) > 1) {
+          <span class="item-count">x{{ bag[id] }}</span>
+        }
+
+        @for (available of recipesFor(id); track available.key) {
+          <div class="recipe">
+            <ul>
+              @for (need of available.requirements; track $index) {
+                <li [class.met]="need.isMet">
+                  <span aria-hidden="true">{{ need.isMet ? '✔' : '✖' }}</span>
+                  {{ need.text }}
+                </li>
+              }
+            </ul>
+            <button
+              type="button"
+              class="make-btn"
+              [disabled]="!!making || !available.canMake"
+              (click)="make.emit(available)">
+              {{
+                making === available.key
+                  ? available.recipe.busyLabel
+                  : available.recipe.label
+              }}
+            </button>
+          </div>
+        }
+      </div>
+    } @empty {
+      <p class="empty">Your bag is empty. Go out and explore!</p>
+    }
+  </div>
+</div>
