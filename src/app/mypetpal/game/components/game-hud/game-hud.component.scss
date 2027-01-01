@@ -99,6 +99,10 @@
             transform: scale(0.95);
         }
 
+        &.go-home {
+            background: linear-gradient(180deg, #ffcf73 0%, #f0a54a 100%);
+        }
+
         &.camera-lock-toggle {
             background: linear-gradient(180deg, #2a3169 0%, #1b214f 100%);
 
