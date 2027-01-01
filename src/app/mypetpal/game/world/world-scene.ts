@@ -135,7 +135,7 @@ const TALK_AGAIN_MS = 300;
 /** In-world text is drawn this much bigger and scaled down, so it's sharp when zoomed in. */
 const LABEL_TEXT_SCALE = 0.125;
 const LABEL_DEPTH = 19;
-const TALK_PROMPT_TEXT_SIZE = 48;
+const TALK_PROMPT_TEXT_SIZE = 34;
 /** Touch screens, and any window narrow enough to show the joystick (see game-hud.component.scss). */
 const TOUCH_CONTROLS_QUERY = '(pointer: coarse), (max-width: 1024px)';
 const PICKUP_TEXT_SIZE = 72;
@@ -749,12 +749,12 @@ export class WorldScene extends Phaser.Scene {
       ease: 'Sine.easeInOut'
     });
 
-    const label = this.createLabel('', TALK_PROMPT_TEXT_SIZE, '#ffe9b4')
+    const label = this.createLabel('', TALK_PROMPT_TEXT_SIZE, '#f8f3dc')
       .setFontFamily("'Nunito', 'Trebuchet MS', sans-serif")
-      .setFontStyle('800');
+      .setFontStyle('700');
     const box = this.add
-      .rectangle(0, 0, 1, 1, 0x22295c, 0.95)
-      .setStrokeStyle(0.8, 0x0c102d)
+      .rectangle(0, 0, 1, 1, 0x161b3d, 0.65)
+      .setStrokeStyle(0.4, 0xffe9b4, 0.25)
       .setInteractive({ useHandCursor: true });
     box.on('pointerdown', () => this.requestTalk());
     this.talkPromptLabel = label;
@@ -797,7 +797,7 @@ export class WorldScene extends Phaser.Scene {
         ? 'Tap to speak'
         : 'Space: Talk'
     );
-    box.setSize(label.displayWidth + 8, label.displayHeight + 3);
+    box.setSize(label.displayWidth + 5, label.displayHeight + 2);
     box.setOrigin(0.5);
     // The area that can be tapped doesn't follow the box's size by itself.
     (box.input?.hitArea as Phaser.Geom.Rectangle | undefined)?.setSize(

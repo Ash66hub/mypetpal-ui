@@ -41,8 +41,9 @@ export class ChatService {
 
     const txt = scene.add
       .text(0, 0, filteredText, {
-        fontFamily: "'Press Start 2P', 'Quicksand', sans-serif",
-        fontSize: '32px',
+        fontFamily: "'Nunito', 'Trebuchet MS', sans-serif",
+        fontStyle: '700',
+        fontSize: '36px',
         color: '#1a1a2e',
         align: 'center',
         resolution: 4,
