@@ -33,6 +33,25 @@ const ZZZ = {
   periodMs: 420,
   depth: 26
 };
+
+export function createSleepCloud(
+  scene: Phaser.Scene,
+  x = 0,
+  y = 0
+): Phaser.GameObjects.Image {
+  scene.textures
+    ?.get?.(ZZZ.texture)
+    ?.setFilter?.(Phaser.Textures.FilterMode.LINEAR);
+  return scene.add
+    .image(x, y, ZZZ.texture)
+    .setOrigin(0.08, 0.87)
+    .setScale(ZZZ.scale)
+    .setDepth(ZZZ.depth);
+}
+
+export function sleepCloudBob(scene: Phaser.Scene): number {
+  return Math.sin((scene.time?.now ?? 0) / ZZZ.periodMs) * ZZZ.bob;
+}
 const EMPTY = 'none';
 
 /** Screen directions in grid space. */
@@ -383,18 +402,11 @@ export class Bedtime {
   private drawClouds(
     heads: ReadonlyMap<PlacedDecor, { x: number; y: number }>
   ): void {
-    const bob = Math.sin(this.scene.time.now / ZZZ.periodMs) * ZZZ.bob;
+    const bob = sleepCloudBob(this.scene);
     heads.forEach((head, bed) => {
       let cloud = this.clouds.get(bed);
       if (!cloud) {
-        this.scene.textures
-          .get(ZZZ.texture)
-          .setFilter(Phaser.Textures.FilterMode.LINEAR);
-        cloud = this.scene.add
-          .image(0, 0, ZZZ.texture)
-          .setOrigin(0.08, 0.87)
-          .setScale(ZZZ.scale)
-          .setDepth(ZZZ.depth);
+        cloud = createSleepCloud(this.scene);
         this.clouds.set(bed, cloud);
       }
       cloud.setPosition(head.x + ZZZ.x, head.y + ZZZ.y + bob);

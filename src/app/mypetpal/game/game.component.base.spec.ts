@@ -3,6 +3,8 @@ import { MatDialog } from '@angular/material/dialog';
 import { Subject } from 'rxjs';
 import * as Phaser from 'phaser';
 import { FLOOR2_STAIRS_ID } from '../../core/decor/decor.service';
+import { HOUSE_EXIT, doormatArrival } from './grid/house-exit';
+import { petAtFoot } from './grid/room-projection';
 import { RoomLayoutSaverService } from './services/layout-saver';
 import { GameComponentCore } from './game.component.base';
 
@@ -433,5 +435,165 @@ describe('GameComponentCore Floor 2, saver and editing guards', () => {
 
     game.onGlobalPointerRelease();
     expect(game.suppressPanUntilRelease).toBeFalse();
+  });
+
+  describe('open-world multiplayer exit, decor, and chat guards', () => {
+    let startWorldSpy: jasmine.Spy;
+    let sleepHouseSpy: jasmine.Spy;
+    let worldPet: any;
+    let mockWorldScene: any;
+    let chatServiceSpy: any;
+
+    beforeEach(() => {
+      startWorldSpy = jasmine.createSpy('start');
+      sleepHouseSpy = jasmine.createSpy('sleep');
+      worldPet = { x: 200, y: 300 };
+      mockWorldScene = {
+        events: { on() {} },
+        input: { keyboard: { enabled: true } },
+        chatBubbles: [],
+        getPet: () => worldPet,
+        setJoystick() {}
+      };
+      game.game = {
+        scene: {
+          scenes: [game.scene, mockWorldScene],
+          getScene: (key: string) =>
+            key === 'WorldScene' ? mockWorldScene : game.scene,
+          sleep: sleepHouseSpy,
+          start: startWorldSpy,
+          stop: jasmine.createSpy('stop'),
+          wake: jasmine.createSpy('wake')
+        }
+      };
+      chatServiceSpy = {
+        renderChatBubble: jasmine.createSpy('renderChatBubble')
+      };
+      game.chatService = chatServiceSpy;
+      roomMultiplayer.sendChatMessage = jasmine.createSpy('sendChatMessage');
+      roomMultiplayer.syncPetPosition = jasmine.createSpy('syncPetPosition');
+      roomMultiplayer.reportActivity = () => Promise.resolve();
+      game.backgroundMusicService = { unlockPlayback() {}, applyPreferences() {} };
+      game.scene.anims = { exists: () => false };
+      game.activeRoomId = '1';
+      game.currentFloor = 1;
+    });
+
+    const stepOutFromDoormat = (immediate = false) => {
+      const arrival = doormatArrival();
+      const pos = petAtFoot({ u: arrival.u, v: HOUSE_EXIT.v - 0.1 });
+      game.dog.setPosition(pos.x, pos.y);
+      game.moveStep('down-left', immediate);
+    };
+
+    it('blocks leaving the house with a toast when another pet is in the house, and allows leaving once alone', () => {
+      const toastSpy = spyOn(game, 'showToast');
+      game.remotePets.set('2', { x: 1000, y: 1000 } as any);
+
+      stepOutFromDoormat();
+
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      expect(toastSpy).toHaveBeenCalledWith(
+        "You can't go outside while another pet is in the house."
+      );
+      expect(game.isOutside).toBeFalse();
+      expect(game.isWorldTransitioning).toBeFalse();
+      expect(startWorldSpy).not.toHaveBeenCalled();
+
+      // Holding the key does not spam the toast every frame.
+      stepOutFromDoormat();
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+
+      // Releasing input re-arms the toast if still hosting.
+      game.pressedArrowKeys.clear();
+      game.currentJoystickDirection = null;
+      game.isExitBlockedUntilRelease = false;
+      stepOutFromDoormat();
+      expect(toastSpy).toHaveBeenCalledTimes(2);
+
+      // Once the guest leaves, walking out over the doormat transitions outside.
+      game.remotePets.clear();
+      stepOutFromDoormat();
+      expect(game.isWorldTransitioning).toBeTrue();
+      fire(FADE_OUT_COMPLETE);
+      expect(game.isOutside).toBeTrue();
+      expect(sleepHouseSpy).toHaveBeenCalledWith('GameScene');
+      expect(startWorldSpy).toHaveBeenCalled();
+    });
+
+    it('aborts leaving mid-fade if another pet joins the house before fade-out completes', () => {
+      const toastSpy = spyOn(game, 'showToast');
+      const fadeInSpy = spyOn(game.scene.cameras.main, 'fadeIn');
+
+      stepOutFromDoormat();
+      expect(game.isWorldTransitioning).toBeTrue();
+
+      game.remotePets.set('3', { x: 1005, y: 1005 } as any);
+      fire(FADE_OUT_COMPLETE);
+
+      expect(game.isOutside).toBeFalse();
+      expect(game.isWorldTransitioning).toBeFalse();
+      expect(fadeInSpy).toHaveBeenCalled();
+      expect(startWorldSpy).not.toHaveBeenCalled();
+      expect(toastSpy).toHaveBeenCalledWith(
+        "You can't go outside while another pet is in the house."
+      );
+    });
+
+    it('ignores decor drag, drop, and keyboard shortcuts while outside or transitioning', () => {
+      const startNewSpy = jasmine.createSpy('startNew');
+      const dropSpy = jasmine.createSpy('drop');
+      const rotateSpy = jasmine.createSpy('rotateDrag');
+      game.decorService.isRoomLoaded = () => true;
+      game.decorLayer = { all: [] };
+      game.decorEditor = {
+        isDragging: true,
+        isMoving: false,
+        selected: null,
+        startNew: startNewSpy,
+        moveTo: () => true,
+        drop: dropSpy,
+        rotateDrag: rotateSpy,
+        cancel: jasmine.createSpy('cancel')
+      };
+      game.isOutside = true;
+
+      const dragEvent = new CustomEvent('decor-drag-move', {
+        detail: { item: { id: 'f11', name: 'Chair', category: 'furniture' }, clientX: 200, clientY: 200 }
+      });
+      const dropEvent = new CustomEvent('decor-touch-drop', {
+        detail: { item: { id: 'f11', name: 'Chair', category: 'furniture' }, clientX: 200, clientY: 200 }
+      });
+
+      game.onDecorDragMove(dragEvent);
+      game.onTouchDrop(dropEvent);
+      game.onDecorKey(new KeyboardEvent('keydown', { key: 'r' }));
+
+      expect(startNewSpy).not.toHaveBeenCalled();
+      expect(dropSpy).not.toHaveBeenCalled();
+      expect(rotateSpy).not.toHaveBeenCalled();
+      expect(game.addDecor).not.toHaveBeenCalled();
+    });
+
+    it('keeps chat local while outside and skips spawning frozen bubbles on the sleeping house scene', () => {
+      game.initRoomMultiplayer();
+      const callbacks =
+        roomMultiplayer.initializeRoom.calls.mostRecent().args[4];
+      game.isOutside = true;
+
+      game.talk('Hello meadow!');
+
+      expect(roomMultiplayer.sendChatMessage).not.toHaveBeenCalled();
+      expect(chatServiceSpy.renderChatBubble).toHaveBeenCalledWith(
+        'Hello meadow!',
+        worldPet,
+        mockWorldScene.chatBubbles,
+        mockWorldScene
+      );
+
+      chatServiceSpy.renderChatBubble.calls.reset();
+      callbacks.onRemoteChatReceived('2', 'Hey from inside!', { x: 1000, y: 1000 });
+      expect(chatServiceSpy.renderChatBubble).not.toHaveBeenCalled();
+    });
   });
 });

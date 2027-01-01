@@ -22,7 +22,9 @@ export class GameSceneService {
       preload: (scene: Phaser.Scene) => void;
       create: (scene: Phaser.Scene) => void;
       update: (scene: Phaser.Scene) => void;
-    }
+    },
+    /** More scenes to register (not started) alongside the house scene, e.g. the overworld. */
+    extraScenes: Phaser.Types.Scenes.SceneType[] = []
   ): Phaser.Types.Core.GameConfig {
     return {
       type: Phaser.CANVAS,
@@ -33,18 +35,21 @@ export class GameSceneService {
         mode: Phaser.Scale.ENVELOP,
         autoCenter: Phaser.Scale.CENTER_BOTH
       },
-      scene: {
-        key: 'GameScene',
-        preload: function (this: Phaser.Scene) {
-          sceneCallbacks.preload(this);
-        },
-        create: function (this: Phaser.Scene) {
-          sceneCallbacks.create(this);
-        },
-        update: function (this: Phaser.Scene) {
-          sceneCallbacks.update(this);
-        }
-      } as any,
+      scene: [
+        {
+          key: 'GameScene',
+          preload: function (this: Phaser.Scene) {
+            sceneCallbacks.preload(this);
+          },
+          create: function (this: Phaser.Scene) {
+            sceneCallbacks.create(this);
+          },
+          update: function (this: Phaser.Scene) {
+            sceneCallbacks.update(this);
+          }
+        } as any,
+        ...extraScenes
+      ],
       parent: parentId,
       render: {
         antialias: false,
@@ -81,7 +86,6 @@ export class GameSceneService {
     }
     scene.load.image('rotate', '/assets/rotate.png');
     scene.load.image('trash', '/assets/delete.png');
-    scene.load.image('rest', '/assets/rest.png');
     scene.load.image('sleep-cloud', '/assets/decor/v2/sleep/zzz.png');
   }
 

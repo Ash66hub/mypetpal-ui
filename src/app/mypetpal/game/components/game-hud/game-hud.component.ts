@@ -26,11 +26,13 @@ export class GameHudComponent implements OnInit, OnChanges {
   @Input() visitingUsername = '';
   @Input() isHomeViewMode = false;
   @Input() isCameraLockedToPet = false;
+  @Input() isOutside = false;
 
   @Output() zoomIn = new EventEmitter<void>();
   @Output() zoomOut = new EventEmitter<void>();
   @Output() toggleCameraLock = new EventEmitter<void>();
   @Output() joystickUpdate = new EventEmitter<JoystickEvent>();
+  @Output() goHome = new EventEmitter<void>();
 
   public selectedLoadingTip = '';
   private readonly loadingTips: Array<{ text: string; weight: number }> = [
@@ -79,6 +81,10 @@ export class GameHudComponent implements OnInit, OnChanges {
 
   public onZoomOut(): void {
     this.zoomOut.emit();
+  }
+
+  public onGoHome(): void {
+    this.goHome.emit();
   }
 
   public onToggleCameraLock(): void {

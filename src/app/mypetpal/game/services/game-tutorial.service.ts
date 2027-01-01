@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 
 export interface TutorialStep {
-  target: 'welcome' | 'pet' | 'decor' | 'friends';
+  target: 'welcome' | 'pet' | 'decor' | 'friends' | 'meadow';
   title: string;
   messageDesktop: string;
   messageMobile: string;
@@ -43,6 +43,14 @@ export class GameTutorialService {
         'Use the Neighborhood panel to add pet pals, visit their spaces, or invite them over to hang out in your space.',
       messageMobile:
         'Use the Neighborhood panel to add pet pals, visit their spaces, or invite them over to hang out in your space.'
+    },
+    {
+      target: 'meadow',
+      title: 'Explore the Meadow',
+      messageDesktop:
+        'Walk onto the front doormat whenever you want to head outside into the meadow! Stroll along the road, rustle through the tall grass, and say hi to neighborhood characters - then step back through the front door or tap the home button to return indoors.',
+      messageMobile:
+        'Guide your pet onto the front doormat whenever you want to head outside into the meadow! Stroll along the road, rustle through the tall grass, and say hi to neighborhood characters - then step back through the front door or tap the home button to return indoors.'
     }
   ];
 
@@ -67,7 +75,8 @@ export class GameTutorialService {
       welcome: { display: 'none' },
       pet: { display: 'none' },
       decor: { display: 'none' },
-      friends: { display: 'none' }
+      friends: { display: 'none' },
+      meadow: { display: 'none' }
     };
   }
 
@@ -94,6 +103,41 @@ export class GameTutorialService {
       top,
       width: Math.max(72, width),
       height: Math.max(72, height)
+    });
+
+    return {
+      left: `${clamped.left}px`,
+      top: `${clamped.top}px`,
+      width: `${clamped.width}px`,
+      height: `${clamped.height}px`
+    };
+  }
+
+  public getClientRectSpotStyle(
+    wrapper: HTMLElement | null,
+    clientRect: {
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    } | null,
+    padding = 12
+  ): Record<string, string> {
+    if (!wrapper || !clientRect) {
+      return { display: 'none' };
+    }
+
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const left = clientRect.left - wrapperRect.left - padding;
+    const top = clientRect.top - wrapperRect.top - padding;
+    const width = clientRect.width + padding * 2;
+    const height = clientRect.height + padding * 2;
+
+    const clamped = this.clampRectToWrapper(wrapperRect, {
+      left,
+      top,
+      width: Math.max(48, width),
+      height: Math.max(48, height)
     });
 
     return {

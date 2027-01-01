@@ -32,11 +32,28 @@
 }
 
 <div class="zoom-controls">
-  <button type="button" class="camera-lock-toggle" [class.active]="isCameraLockedToPet" (click)="onToggleCameraLock()" title="Lock camera to pet">
-    <img src="assets/lock-camera.png" alt="Lock camera to pet" />
+  @if (isOutside) {
+    <button
+      type="button"
+      class="go-home"
+      (click)="onGoHome()"
+      aria-label="Go back inside"
+      title="Go back inside">
+      <span aria-hidden="true">🏠</span>
+    </button>
+  }
+  <button
+    type="button"
+    class="camera-lock-toggle"
+    [class.active]="isCameraLockedToPet"
+    [attr.aria-pressed]="isCameraLockedToPet"
+    (click)="onToggleCameraLock()"
+    aria-label="Lock camera to pet"
+    title="Lock camera to pet">
+    <img src="assets/lock-camera.png" alt="" />
   </button>
-  <button type="button" (click)="onZoomIn()" title="Zoom In">+</button>
-  <button type="button" (click)="onZoomOut()" title="Zoom Out">-</button>
+  <button type="button" (click)="onZoomIn()" aria-label="Zoom in" title="Zoom In">+</button>
+  <button type="button" (click)="onZoomOut()" aria-label="Zoom out" title="Zoom Out">-</button>
 </div>
 
 @if (!isHomeViewMode) {

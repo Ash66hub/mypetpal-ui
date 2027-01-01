@@ -56,14 +56,16 @@
     display: none;
 }
 
-.tutorial-card.pet-step {
+.tutorial-card.pet-step,
+.tutorial-card.meadow-step {
     left: 50%;
     top: 78px;
     bottom: auto;
     transform: translateX(-50%);
 }
 
-.tutorial-card.pet-step::after {
+.tutorial-card.pet-step::after,
+.tutorial-card.meadow-step::after {
     top: auto;
     bottom: -8px;
     left: calc(50% - 6px);
@@ -169,14 +171,21 @@
         transform: rotate(225deg);
     }
 
-    .tutorial-card.pet-step {
+    .tutorial-card.pet-step,
+    .tutorial-card.meadow-step {
         top: 68px;
         bottom: auto;
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
     }
 
-    .tutorial-card.pet-step::after {
+    .tutorial-card.pet-step::after,
+    .tutorial-card.meadow-step::after {
         top: auto;
         bottom: -8px;
+        left: calc(50% - 6px);
+        right: auto;
         transform: rotate(45deg);
     }
 }

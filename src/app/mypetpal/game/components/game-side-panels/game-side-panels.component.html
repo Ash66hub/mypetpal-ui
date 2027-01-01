@@ -2,12 +2,13 @@
   <div class="tabs-container">
     <app-left-panel-tabs
       [activePanel]="activeSidePanel"
+      [isOutside]="isOutside"
       (tabClick)="onSideTabClick($event)">
     </app-left-panel-tabs>
   </div>
 
   <div class="panes-container">
-    @if (activeSidePanel === 'decor' || activeSidePanel === 'leaderboard') {
+    @if ((activeSidePanel === 'decor' && !isOutside) || activeSidePanel === 'leaderboard') {
       <app-decor-panel 
         #decorPanel 
         [isVisiting]="isVisiting"

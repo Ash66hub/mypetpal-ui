@@ -26,7 +26,8 @@
         #chatInput
         type="text"
         maxlength="100"
-        placeholder="Speak to the room..."
+        [placeholder]="isOutside ? 'Say something...' : 'Speak to the room...'"
+        [attr.aria-label]="isOutside ? 'Say something' : 'Speak to the room'"
         [(ngModel)]="messageText"
         (focus)="onInputFocusInternal()"
         (blur)="onInputBlurInternal()"

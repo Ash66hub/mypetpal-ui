@@ -1,4 +1,12 @@
-import { Component, EventEmitter, Input, Output, ViewChild } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnChanges,
+  Output,
+  SimpleChanges,
+  ViewChild
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { DecorPanelComponent } from '../../../feature/decor-panel/decor-panel.component';
 import { SocialPanelComponent } from '../../../feature/social-panel/social-panel.component';
@@ -18,13 +26,14 @@ import { LeftPanelTabsComponent, LeftPanelId } from '../left-panel-tabs/left-pan
   templateUrl: './game-side-panels.component.html',
   styleUrls: ['./game-side-panels.component.scss']
 })
-export class GameSidePanelsComponent {
+export class GameSidePanelsComponent implements OnChanges {
   @ViewChild('decorPanel') private decorPanel?: DecorPanelComponent;
   @ViewChild('socialPanel') private socialPanel?: SocialPanelComponent;
 
   @Input() isVisiting = false;
   @Input() isHomeViewMode = false;
   @Input() isHosting = false;
+  @Input() isOutside = false;
   @Input() visitingUsername = '';
   @Input() hostingCount = 0;
   @Input() currentVisitorIds: number[] = [];
@@ -34,6 +43,14 @@ export class GameSidePanelsComponent {
 
   public activeSidePanel: LeftPanelId | null = null;
   public isManuallyCollapsed = false;
+
+  public ngOnChanges(changes: SimpleChanges): void {
+    if (changes['isOutside'] && this.isOutside && this.activeSidePanel === 'decor') {
+      this.activeSidePanel = null;
+      this.isManuallyCollapsed = false;
+      window.dispatchEvent(new CustomEvent('decor-drag-cancel'));
+    }
+  }
 
   public onPanelCollapseRequest(collapsed: boolean): void {
     this.isManuallyCollapsed = collapsed;
@@ -51,6 +68,8 @@ export class GameSidePanelsComponent {
   public collapseDecorIfExpanded(): void {
     if (this.activeSidePanel === 'decor') {
       this.activeSidePanel = null;
+      this.isManuallyCollapsed = false;
+      window.dispatchEvent(new CustomEvent('decor-drag-cancel'));
     }
   }
 
@@ -61,6 +80,7 @@ export class GameSidePanelsComponent {
   }
 
   public expandDecorPanel(): void {
+    if (this.isOutside) return;
     this.activeSidePanel = 'decor';
   }
 
@@ -69,6 +89,9 @@ export class GameSidePanelsComponent {
   }
 
   public openPanel(panelId: LeftPanelId): void {
+    if (this.isOutside && panelId === 'decor') {
+      return;
+    }
     if (panelId === 'neighborhood') {
       this.socialPanel?.expandPanel();
       return;

@@ -8,6 +8,11 @@ export interface UserSettings {
   lastPetX: number;
   lastPetY: number;
   lastFloor: number;
+  /** Whether the pet was last inside its house or out in the overworld. */
+  lastLocation?: 'house' | 'world';
+  /** The pet's last overworld position (WorldScene sprite px). */
+  lastWorldX?: number;
+  lastWorldY?: number;
   lastCameraX: number;
   lastCameraY: number;
   zoomLevel: number;

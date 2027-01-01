@@ -27,6 +27,8 @@
     [visitingUsername]="visitingUsername"
     [isHomeViewMode]="isHomeViewMode"
     [isCameraLockedToPet]="isCameraLockedToPet"
+    [isOutside]="isOutside"
+    (goHome)="enterHouse()"
     (toggleCameraLock)="toggleCameraLock()"
     (zoomIn)="zoomIn()"
     (zoomOut)="zoomOut()"
@@ -41,6 +43,7 @@
     [isVisiting]="isVisiting"
     [isHomeViewMode]="isHomeViewMode"
     [isHosting]="isHosting"
+    [isOutside]="isOutside"
     [visitingUsername]="visitingUsername"
     [hostingCount]="hostingCount"
     [currentVisitorIds]="currentVisitorIds"
@@ -51,6 +54,7 @@
 
   <app-game-chat-controls
     [isHomeViewMode]="isHomeViewMode"
+    [isOutside]="isOutside"
     [roomOwnerId]="roomOwnerId"
     [emojis]="emojis"
     (returnHome)="returnHome()"

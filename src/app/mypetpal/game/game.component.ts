@@ -64,7 +64,7 @@ export class GameComponent extends GameComponentCore {
     this.onMinigameOpened(gameName);
     this.backgroundMusicService.applyPreferences(false, 0);
     if (this.game) {
-      this.game.scene.pause('GameScene');
+      this.game.scene.pause(this.activeSceneKey());
     }
   }
 
@@ -72,7 +72,7 @@ export class GameComponent extends GameComponentCore {
     this.onMinigameClosed();
     this.syncBackgroundMusic();
     if (this.game) {
-      this.game.scene.resume('GameScene');
+      this.game.scene.resume(this.activeSceneKey());
     }
 
     if (result && result.exp > 0) {

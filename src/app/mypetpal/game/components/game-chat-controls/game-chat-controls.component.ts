@@ -20,6 +20,7 @@ export class GameChatControlsComponent {
   @ViewChild('chatInput') chatInput?: ElementRef<HTMLInputElement>;
 
   @Input() isHomeViewMode = false;
+  @Input() isOutside = false;
   @Input() roomOwnerId: string | null = null;
   @Input() emojis: string[] = [];
 

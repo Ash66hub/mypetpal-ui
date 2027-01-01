@@ -20,6 +20,7 @@ interface PanelTab {
 export class LeftPanelTabsComponent {
   @Input() activePanel: LeftPanelId | null = null;
   @Input() showSocial = true;
+  @Input() isOutside = false;
   @Output() tabClick = new EventEmitter<LeftPanelId>();
 
   public tabs: PanelTab[] = [
@@ -27,6 +28,12 @@ export class LeftPanelTabsComponent {
     { id: 'leaderboard', icon: '🏆', title: 'Leaderboard', colorType: 'leaderboard' },
     { id: 'minigames', icon: '🕹️', title: 'Mini Games', colorType: 'minigames' }
   ];
+
+  public get visibleTabs(): PanelTab[] {
+    return this.isOutside
+      ? this.tabs.filter(tab => tab.id !== 'decor')
+      : this.tabs;
+  }
 
   public onTabClick(id: LeftPanelId): void {
     this.tabClick.emit(id);

@@ -30,7 +30,12 @@ import { FriendService } from '../../core/social/friend.service';
 import { ChatService } from './services/chat.service';
 import { PetMovementService } from './services/pet-movement.service';
 import { DecorManagerService } from './services/decor-manager.service';
-import { Bedtime, BedtimePet } from './services/bedtime';
+import {
+  Bedtime,
+  BedtimePet,
+  createSleepCloud,
+  sleepCloudBob
+} from './services/bedtime';
 import { DecorEditor } from './services/decor-editor';
 import { DecorLayer, PlacedDecor } from './services/decor-layer';
 import { LayoutSaver, RoomLayoutSaverService } from './services/layout-saver';
@@ -39,6 +44,7 @@ import { Placement } from './grid/grid-types';
 import { RoomLayout, readLayout } from './grid/legacy-layout';
 import { Occupancy, OccupancyOptions, claims, snap } from './grid/placement';
 import {
+  FLOOR_MARGIN,
   isOnFloor,
   petAtFoot,
   petFoot,
@@ -52,6 +58,22 @@ import {
   stairsWalkedInto,
   stairsWalkwayClaims
 } from './grid/stairs';
+import {
+  clearDoormat,
+  doormatArrival,
+  doormatClaims,
+  doormatCorners,
+  exitWalkedInto
+} from './grid/house-exit';
+import { DEPTH } from './grid/depth-sort';
+import {
+  WORLD_EVENTS,
+  WORLD_SCENE_KEY,
+  WorldMovedEvent,
+  WorldScene,
+  WorldSceneData,
+  doorSpawnPosition
+} from './world/world-scene';
 import { PlayerLevelService } from './services/player-level.service';
 import { RoomMultiplayerService } from './services/room-multiplayer.service';
 import { GameSceneService } from './services/game-scene.service';
@@ -67,13 +89,17 @@ const TAP_SLOP = 8;
 /** Diagonal steps follow the 2:1 floor, at the speed the old 45° ones had. */
 const DIAGONAL_Y = Math.sqrt(2 / 5);
 const DIAGONAL_X = 2 * DIAGONAL_Y;
-/** Keeps the pet's feet off the very edge of the floor. */
-const FLOOR_MARGIN = 0.14;
 const SETTINGS_SAVE_DELAY_MS = 5000;
 /** A pet's shadow sits just under it without slipping behind the furniture it's in front of. */
 const SHADOW_DEPTH_GAP = 0.00002;
 /** Extra margin (in cells) outside the stairs entry before the trigger re-arms after arriving. */
 const STAIRS_REARM_CELLS = 0.42;
+const HOUSE_SCENE_KEY = 'GameScene';
+/** The overworld starts at this zoom, and it's also as far out as it goes. */
+const WORLD_DEFAULT_ZOOM = 5;
+const WORLD_MIN_ZOOM = WORLD_DEFAULT_ZOOM;
+const WORLD_MAX_ZOOM = 8;
+const WORLD_ZOOM_STEP = 0.5;
 
 @Directive()
 export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
@@ -110,7 +136,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     welcome: { display: 'none' },
     pet: { display: 'none' },
     decor: { display: 'none' },
-    friends: { display: 'none' }
+    friends: { display: 'none' },
+    meadow: { display: 'none' }
   };
 
   public touchDraggingItemSelf: DecorItem | null = null;
@@ -133,6 +160,22 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private isFloor2SetupPending = false;
   // The stairs were removed during a floor change, so it has to end on the ground floor.
   private isGroundFloorForced = false;
+  /** The pet is out in the overworld (WorldScene) and the house scene is asleep. */
+  public isOutside = false;
+  private isWorldTransitioning = false;
+  private worldPosition: { x: number; y: number } | null = null;
+  /** The overworld's own camera zoom, once it's been changed with the zoom buttons. */
+  private worldZoomLevel: number | null = null;
+  private doormat: Phaser.GameObjects.Graphics | null = null;
+  private boundWorldScene: WorldScene | null = null;
+  /** A chat box has focus, so the game's arrow keys are switched off. */
+  private isTextInputFocused = false;
+  /** Furniture was moved off the doormat while loading; save that once the room is loaded. */
+  private hasClearedDoormat = false;
+  /** Suppresses repeated exit-blocked toasts until movement input is released or changes away from the mat. */
+  private isExitBlockedUntilRelease = false;
+  /** Starts the tutorial as soon as an in-flight world/house transition finishes indoors. */
+  private pendingTutorialStart = false;
   private remotePetFloors: Map<string, number> = new Map();
   private readonly dialog = inject(MatDialog);
   private readonly rootLayoutSaver = inject(RoomLayoutSaverService, {
@@ -193,10 +236,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   private snapshotRoamTimer: Phaser.Time.TimerEvent | null = null;
   private snapshotRoamTween: Phaser.Tweens.Tween | null = null;
 
-  // Zzzz icon offset.
-  private readonly restIconOffsetX = 8;
-  private readonly restIconOffsetY = 15;
-  private readonly restIconScale = 0.03;
+  // Zzzz icon offset (anchored at the cloud's bottom-left thought tail).
+  private readonly restIconOffsetX = 2.5;
+  private readonly restIconOffsetY = 10;
   private readonly minZoomLevel = 2;
   private readonly maxZoomLevel = 12;
   private readonly defaultZoomLevel = 6.0;
@@ -350,6 +392,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.pressedArrowKeys.clear();
     this.currentJoystickDirection = null;
     this.currentJoystickIntensity = 0;
+    this.getWorldScene()?.setJoystick(null, 0);
     this.cancelAnyDecorEdit();
   }
 
@@ -471,10 +514,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    this.collapsePanelsForTutorial();
-    this.tutorialStepIndex = 0;
-    this.showTutorial = true;
-    this.applyTutorialStepFocus();
+    this.requestTutorialStart();
   }
 
   @HostListener('window:resize')
@@ -517,11 +557,19 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public zoomIn(): void {
+    if (this.isOutside) {
+      this.stepWorldZoom(1);
+      return;
+    }
     this.currentZoom = this.petMovementService.zoomIn(this.currentZoom);
     this.applyZoom();
   }
 
   public zoomOut(): void {
+    if (this.isOutside) {
+      this.stepWorldZoom(-1);
+      return;
+    }
     this.currentZoom = this.petMovementService.zoomOut(this.currentZoom);
     this.applyZoom();
   }
@@ -532,6 +580,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private updateCameraFollow(): void {
+    if (this.isOutside) {
+      this.getWorldScene()?.setCameraLocked(this.isCameraLockedToPet);
+      return;
+    }
     if (!this.scene) return;
     if (this.isCameraLockedToPet && this.dog) {
       this.scene.cameras.main.startFollow(this.dog, false, 0.08, 0.08);
@@ -544,6 +596,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (
       this.isHomeViewMode ||
       this.isFloorTransitioning ||
+      this.isOutside ||
+      this.isWorldTransitioning ||
       this.activeMinigame
     ) {
       return;
@@ -609,6 +663,10 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
+    if (this.tryExitHouse(fromFoot, toFoot, immediate)) {
+      return;
+    }
+
     if (
       this.bedtime &&
       !this.isDraggingDecor &&
@@ -667,6 +725,12 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   public handleJoystickUpdate(event: JoystickEvent): void {
     if (this.activeMinigame) return;
+    if (this.isOutside) {
+      this.currentJoystickDirection = event.direction;
+      this.currentJoystickIntensity = event.intensity;
+      this.getWorldScene()?.setJoystick(event.direction, event.intensity);
+      return;
+    }
     const justPushed = !this.currentJoystickDirection && !!event.direction;
     this.currentJoystickDirection = event.direction;
     this.currentJoystickIntensity = event.intensity;
@@ -851,7 +915,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const userId = localStorage.getItem('userId');
     const username = localStorage.getItem('username') || 'You';
 
-    if (this.activeRoomId && userId) {
+    if (!this.isOutside && this.activeRoomId && userId) {
       this.roomMultiplayer.sendChatMessage(
         this.activeRoomId,
         text,
@@ -867,27 +931,42 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       );
     }
 
-    this.chatService.renderChatBubble(
-      text,
-      this.dog,
-      this.chatBubbles,
-      this.scene!
-    );
+    // Outside, the bubble goes over the pet in the overworld (the house scene is asleep).
+    const world = this.isOutside ? this.getWorldScene() : null;
+    const worldPet = world?.getPet();
+    if (world && worldPet) {
+      this.chatService.renderChatBubble(
+        text,
+        worldPet,
+        world.chatBubbles,
+        world
+      );
+    } else {
+      this.chatService.renderChatBubble(
+        text,
+        this.dog,
+        this.chatBubbles,
+        this.scene!
+      );
+    }
 
     this.markLocalActivity();
   }
 
   public onInputFocus(): void {
-    const scene = this.game?.scene?.scenes[0];
-    if (scene?.input.keyboard) {
-      scene.input.keyboard.enabled = false;
-    }
+    this.setKeyboardEnabled(false);
   }
 
   public onInputBlur(): void {
-    const scene = this.game?.scene?.scenes[0];
-    if (scene?.input.keyboard) {
-      scene.input.keyboard.enabled = true;
+    this.setKeyboardEnabled(true);
+  }
+
+  private setKeyboardEnabled(enabled: boolean): void {
+    this.isTextInputFocused = !enabled;
+    for (const scene of this.game?.scene?.scenes ?? []) {
+      if (scene.input?.keyboard) {
+        scene.input.keyboard.enabled = enabled;
+      }
     }
   }
 
@@ -919,7 +998,14 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   @HostListener('window:decor-drag-move', ['$event'])
   public onDecorDragMove(event: Event): void {
-    if (this.activeMinigame || this.isFloorTransitioning) return;
+    if (
+      this.activeMinigame ||
+      this.isFloorTransitioning ||
+      this.isOutside ||
+      this.isWorldTransitioning
+    ) {
+      return;
+    }
     const { item, clientX, clientY } = this.dragDetail(event);
     if (!item || clientX === undefined || clientY === undefined) return;
     if (!this.decorEditor || !this.decorLayer || this.isVisiting) return;
@@ -952,7 +1038,14 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   @HostListener('window:decor-touch-drop', ['$event'])
   public onTouchDrop(event: Event): void {
-    if (this.activeMinigame || this.isFloorTransitioning) return;
+    if (
+      this.activeMinigame ||
+      this.isFloorTransitioning ||
+      this.isOutside ||
+      this.isWorldTransitioning
+    ) {
+      return;
+    }
     const { item, clientX, clientY } = this.dragDetail(event);
     if (!item || clientX === undefined || clientY === undefined) return;
 
@@ -998,6 +1091,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (
       this.activeMinigame ||
       this.isFloorTransitioning ||
+      this.isOutside ||
+      this.isWorldTransitioning ||
       event.ctrlKey ||
       event.metaKey ||
       event.altKey ||
@@ -1302,6 +1397,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.currentFloor = floor;
     this.decorService.currentFloor.set(floor);
     this.gameScene.setRoomTexture(this.scene, this.getRoomKeyForFloor(floor));
+    this.doormat?.setVisible(floor === 1);
 
     this.renderFloorIntoLayer(floor);
 
@@ -1340,6 +1436,300 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public stopMove(): void {}
+
+  // ----- The overworld: out through the doormat, back in through the front door -----
+
+  /** The Phaser scene that's currently showing: the house or the overworld. */
+  protected activeSceneKey(): string {
+    return this.isOutside ? WORLD_SCENE_KEY : HOUSE_SCENE_KEY;
+  }
+
+  private getWorldScene(): WorldScene | null {
+    return (this.game?.scene.getScene(WORLD_SCENE_KEY) as WorldScene) ?? null;
+  }
+
+  private bindWorldSceneEvents(): void {
+    const world = this.getWorldScene();
+    if (!world || this.boundWorldScene === world) return;
+    this.boundWorldScene = world;
+    world.events.on(WORLD_EVENTS.EnterHouse, () =>
+      this.ngZone.run(() => this.enterHouse())
+    );
+    // Only updates private state, so there's no need to go through Angular's zone.
+    world.events.on(WORLD_EVENTS.Moved, (event: WorldMovedEvent) =>
+      this.onWorldMoved(event)
+    );
+    world.events.on(WORLD_EVENTS.ZoomChanged, (zoom: number) => {
+      this.worldZoomLevel = Phaser.Math.Clamp(
+        zoom,
+        WORLD_MIN_ZOOM,
+        WORLD_MAX_ZOOM
+      );
+    });
+    // The world may start while a chat box has focus; its arrow keys must stay off then too.
+    world.events.on(Phaser.Scenes.Events.CREATE, () => {
+      if (world.input?.keyboard) {
+        world.input.keyboard.enabled = !this.isTextInputFocused;
+      }
+    });
+  }
+
+  private worldZoom(): number {
+    return this.worldZoomLevel ?? WORLD_DEFAULT_ZOOM;
+  }
+
+  private stepWorldZoom(direction: 1 | -1): void {
+    this.worldZoomLevel = Phaser.Math.Clamp(
+      this.worldZoom() + direction * WORLD_ZOOM_STEP,
+      WORLD_MIN_ZOOM,
+      WORLD_MAX_ZOOM
+    );
+    this.getWorldScene()?.setCameraZoom(this.worldZoomLevel);
+  }
+
+  private hasMultiplayerPetsInHouse(): boolean {
+    return !this.isHomeViewMode && this.remotePets.size > 0;
+  }
+
+  private clearHouseChatBubbles(): void {
+    this.chatBubbles.forEach(bubble => bubble.destroy());
+    this.chatBubbles = [];
+    this.remoteChatBubbles.forEach(bubbles => {
+      bubbles.forEach(bubble => bubble.destroy());
+      bubbles.length = 0;
+    });
+  }
+
+  private tryExitHouse(
+    fromFoot: { u: number; v: number },
+    toFoot: { u: number; v: number },
+    immediate = false
+  ): boolean {
+    if (
+      this.currentFloor !== 1 ||
+      this.isHomeViewMode ||
+      this.isDraggingDecor ||
+      this.showTutorial ||
+      !exitWalkedInto(fromFoot, toFoot)
+    ) {
+      this.isExitBlockedUntilRelease = false;
+      return false;
+    }
+    if (this.hasMultiplayerPetsInHouse() || this.isVisiting) {
+      if (immediate || !this.isExitBlockedUntilRelease) {
+        this.isExitBlockedUntilRelease = true;
+        this.showToast(
+          this.hasMultiplayerPetsInHouse()
+            ? "You can't go outside while another pet is in the house."
+            : 'Return home first to go outside.'
+        );
+      }
+      return true;
+    }
+    this.isExitBlockedUntilRelease = false;
+    this.goOutside(null);
+    return true;
+  }
+
+  /**
+   * Leaves the house for the overworld. `spawn` is a saved overworld position, or null to come out
+   * of the front door. The house scene sleeps (keeping its state) while the pet is outside.
+   */
+  private goOutside(
+    spawn: { x: number; y: number } | null,
+    fade = true
+  ): void {
+    const game = this.game;
+    const scene = this.scene;
+    if (
+      !game ||
+      !scene ||
+      this.isOutside ||
+      this.isWorldTransitioning ||
+      this.activeMinigame
+    ) {
+      return;
+    }
+    if (this.isVisiting || this.hasMultiplayerPetsInHouse()) {
+      if (this.hasMultiplayerPetsInHouse()) {
+        this.showToast(
+          "You can't go outside while another pet is in the house."
+        );
+      }
+      return;
+    }
+
+    this.isWorldTransitioning = true;
+    this.cancelCurrentMovement();
+    this.cancelAnyDecorEdit();
+    this.deselectDecor();
+    this.sidePanels?.collapseDecorIfExpanded();
+    this.hideArrows();
+    this.bindWorldSceneEvents();
+
+    const leave = () => {
+      if (this.scene !== scene || this.game !== game) {
+        this.isWorldTransitioning = false;
+        return;
+      }
+      if (
+        this.isVisiting ||
+        this.hasMultiplayerPetsInHouse() ||
+        this.pendingTutorialStart
+      ) {
+        const shouldStartTutorial = this.pendingTutorialStart;
+        this.pendingTutorialStart = false;
+        this.isWorldTransitioning = false;
+        if (fade) {
+          scene.cameras.main.fadeIn(FLOOR_FADE_MS);
+        }
+        if (shouldStartTutorial) {
+          this.beginTutorial();
+        } else if (this.hasMultiplayerPetsInHouse()) {
+          this.showToast(
+            "You can't go outside while another pet is in the house."
+          );
+        }
+        return;
+      }
+      // Friends in the room see the pet parked on the mat until it comes back in.
+      this.placePetAtDoormat();
+      this.broadcastPetPosition();
+      this.clearHouseChatBubbles();
+
+      this.isOutside = true;
+      // Coming out of the door, the pet starts just outside it (saved right away, in case the
+      // page is reloaded before it moves).
+      this.worldPosition = spawn ?? doorSpawnPosition();
+      this.pressedArrowKeys.clear();
+      game.scene.sleep(HOUSE_SCENE_KEY);
+      const data: WorldSceneData = {
+        petTextureKey: this.selectedPetAssetKey,
+        spawn,
+        zoom: this.worldZoom(),
+        minZoom: WORLD_MIN_ZOOM,
+        maxZoom: WORLD_MAX_ZOOM,
+        cameraLocked: this.isCameraLockedToPet,
+        renderBubble: (worldScene, text, anchor, bubbles) =>
+          this.chatService.renderChatBubble(text, anchor, bubbles, worldScene),
+        fadeMs: FLOOR_FADE_MS,
+        joystick: {
+          direction: this.currentJoystickDirection,
+          intensity: this.currentJoystickIntensity
+        }
+      };
+      game.scene.start(WORLD_SCENE_KEY, data);
+      this.isWorldTransitioning = false;
+      this.saveUserSettings();
+    };
+
+    if (!fade) {
+      leave();
+      return;
+    }
+    const camera = scene.cameras.main;
+    camera.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, leave);
+    camera.fadeOut(FLOOR_FADE_MS);
+  }
+
+  /** Back inside from the overworld, standing on the doormat. */
+  public enterHouse(): void {
+    const game = this.game;
+    const house = this.scene;
+    // A minigame pauses the world; going in now would wake the house under the minigame.
+    if (
+      !game ||
+      !house ||
+      !this.isOutside ||
+      this.isWorldTransitioning ||
+      this.activeMinigame
+    ) {
+      return;
+    }
+    this.isWorldTransitioning = true;
+    const world = this.getWorldScene();
+
+    const comeIn = () => {
+      if (this.game !== game || this.scene !== house) {
+        this.isWorldTransitioning = false;
+        return;
+      }
+      this.worldPosition = world?.getPetPosition() ?? this.worldPosition;
+      game.scene.stop(WORLD_SCENE_KEY);
+      game.scene.wake(HOUSE_SCENE_KEY);
+      this.isOutside = false;
+      // Key-ups that happened while the house slept were never seen.
+      this.pressedArrowKeys.clear();
+      this.placePetAtDoormat();
+      // The camera lock may have been toggled outside; the house camera catches up now.
+      this.updateCameraFollow();
+      this.broadcastPetPosition();
+      this.saveUserSettings();
+
+      if (this.pendingTutorialStart) {
+        this.pendingTutorialStart = false;
+        this.beginTutorial();
+      }
+
+      const camera = house.cameras.main;
+      camera.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () => {
+        this.isWorldTransitioning = false;
+      });
+      camera.fadeIn(FLOOR_FADE_MS);
+    };
+
+    if (!world?.sys.isActive()) {
+      comeIn();
+      return;
+    }
+    world.freeze();
+    world.fadeOutThen(FLOOR_FADE_MS, comeIn);
+  }
+
+  private onWorldMoved(event: WorldMovedEvent): void {
+    this.worldPosition = { x: event.x, y: event.y };
+    this.markLocalActivity();
+    if (event.stopped) {
+      this.saveUserSettings();
+    }
+  }
+
+  private placePetAtDoormat(): void {
+    if (!this.dog || !this.scene) return;
+    const { x, y } = petAtFoot(doormatArrival());
+    this.cancelCurrentMovement();
+    this.dog.setPosition(x, y);
+    this.movePetOutOfDecor(this.dog);
+    this.syncPetShadow(this.dog);
+    const idleAnim = this.resolvePetAnimationKey(this.dog, 'idle') || 'idle';
+    this.dog.play(idleAnim);
+    this.scene.cameras.main.centerOn(this.dog.x, this.dog.y);
+  }
+
+  /** The fixed doormat on the ground floor's front-left edge that leads outside. */
+  private drawDoormat(scene: Phaser.Scene): void {
+    this.doormat?.destroy();
+    const corners = doormatCorners().map(toWorld);
+    const centre = {
+      x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length,
+      y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length
+    };
+    const inset = (scale: number) =>
+      corners.map(p => ({
+        x: centre.x + (p.x - centre.x) * scale,
+        y: centre.y + (p.y - centre.y) * scale
+      }));
+
+    const mat = scene.add.graphics().setDepth(DEPTH.ROOM + 0.5);
+    mat.fillStyle(0x5c3a22, 1);
+    mat.fillPoints(corners, true);
+    mat.fillStyle(0x9c6b43, 1);
+    mat.fillPoints(inset(0.8), true);
+    mat.lineStyle(0.6, 0x5c3a22, 0.8);
+    mat.strokePoints(inset(0.5), true);
+    mat.setVisible(this.currentFloor === 1);
+    this.doormat = mat;
+  }
 
   public returnHome(): void {
     this.isGameLoading = true;
@@ -1497,14 +1887,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    const icon = this.scene.add
-      .image(
-        remotePet.x + this.restIconOffsetX,
-        remotePet.y - this.restIconOffsetY,
-        'rest'
-      )
-      .setScale(this.restIconScale)
-      .setDepth(26);
+    const icon = createSleepCloud(
+      this.scene,
+      remotePet.x + this.restIconOffsetX,
+      remotePet.y - this.restIconOffsetY + sleepCloudBob(this.scene)
+    );
     this.remoteRestIcons.set(userId, icon);
     this.applyRemotePetVisibility(userId);
   }
@@ -1832,12 +2219,22 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private initializeGame(): void {
+    // A new game always starts in the house (e.g. after switching to view someone else's home).
+    this.isOutside = false;
+    this.isWorldTransitioning = false;
+    this.isExitBlockedUntilRelease = false;
+    this.pendingTutorialStart = false;
+    this.boundWorldScene = null;
     this.game = new Phaser.Game(
-      this.gameScene.createGameConfig('game-container', {
-        preload: scene => this.preload(scene),
-        create: scene => this.create(scene),
-        update: scene => this.update(scene)
-      })
+      this.gameScene.createGameConfig(
+        'game-container',
+        {
+          preload: scene => this.preload(scene),
+          create: scene => this.create(scene),
+          update: scene => this.update(scene)
+        },
+        [WorldScene]
+      )
     );
     this.game.canvas.style.backgroundColor = 'transparent';
   }
@@ -1855,9 +2252,12 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.scene = scene;
     this.disposeDecor();
 
-    // Visitors always arrive on the ground floor.
+    // A new game session always begins at home (never straight outdoors), and visitors arrive on
+    // the ground floor.
     this.currentFloor =
-      !this.roomOwnerId && this.settings?.lastFloor === 2 && this.floor2RoomKey
+      !this.roomOwnerId &&
+      this.settings?.lastFloor === 2 &&
+      this.floor2RoomKey
         ? 2
         : 1;
     this.decorService.currentFloor.set(this.currentFloor);
@@ -1931,10 +2331,18 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
         this.isGameLoading = false;
         this.syncBackgroundMusic();
-        this.startTutorialIfNeeded();
         this.updateCameraFollow();
+        if (
+          !this.roomOwnerId &&
+          !this.isHomeViewMode &&
+          this.settings?.lastLocation === 'world'
+        ) {
+          this.saveUserSettings();
+        }
+        this.startTutorialIfNeeded();
       }
     );
+    this.drawDoormat(scene);
 
     const hoverZone = this.gameScene.setupPetInteractiveZone(
       scene,
@@ -1973,6 +2381,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const reservedKeys = stairs
       ? stairsWalkwayClaims(stairs, activeFloor)
       : [];
+    if (activeFloor === 1) {
+      reservedKeys.push(...doormatClaims());
+    }
 
     return {
       reservedKeys,
@@ -2054,6 +2465,30 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
+    this.requestTutorialStart();
+  }
+
+  private requestTutorialStart(): void {
+    if (this.isWorldTransitioning) {
+      this.pendingTutorialStart = true;
+      return;
+    }
+
+    if (this.isOutside) {
+      if (this.activeMinigame) {
+        this.onMinigameClosed();
+        this.syncBackgroundMusic();
+        this.game?.scene.resume(this.activeSceneKey());
+      }
+      this.pendingTutorialStart = true;
+      this.enterHouse();
+      return;
+    }
+
+    this.beginTutorial();
+  }
+
+  private beginTutorial(): void {
     this.collapsePanelsForTutorial();
     this.tutorialStepIndex = 0;
     this.showTutorial = true;
@@ -2081,6 +2516,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     this.showTutorial = false;
     this.tutorialSpotStyles = this.gameTutorialService.getHiddenSpotStyles();
+    this.updateCameraFollow();
   }
 
   private applyTutorialStepFocus(): void {
@@ -2097,9 +2533,70 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       this.sidePanels?.openPanel('neighborhood');
     }
 
+    if (step.target === 'meadow') {
+      this.sidePanels?.closeAllPanels();
+      if (this.currentFloor !== 1) {
+        this.applyFloor(1);
+      }
+      const matCentre = this.getDoormatWorldCentre();
+      if (this.scene && matCentre) {
+        this.scene.cameras.main.stopFollow();
+        this.scene.cameras.main.centerOn(matCentre.x, matCentre.y);
+      }
+    }
+
     this.updateTutorialSpotStyles();
     window.setTimeout(() => this.updateTutorialSpotStyles(), 80);
     window.setTimeout(() => this.updateTutorialSpotStyles(), 260);
+  }
+
+  private getDoormatWorldCentre(): { x: number; y: number } | null {
+    const corners = doormatCorners().map(toWorld);
+    if (corners.length === 0) return null;
+    return {
+      x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length,
+      y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length
+    };
+  }
+
+  private getDoormatClientRect(): {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null {
+    const canvas = this.scene?.game?.canvas;
+    const camera = this.scene?.cameras?.main;
+    if (!canvas || !camera || !canvas.width || !canvas.height) return null;
+
+    const rect = canvas.getBoundingClientRect();
+    const originX = canvas.width * camera.originX;
+    const originY = canvas.height * camera.originY;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const world of doormatCorners().map(toWorld)) {
+      const canvasX =
+        (world.x - camera.scrollX - originX) * camera.zoom + originX;
+      const canvasY =
+        (world.y - camera.scrollY - originY) * camera.zoom + originY;
+      const clientX = rect.left + (canvasX / canvas.width) * rect.width;
+      const clientY = rect.top + (canvasY / canvas.height) * rect.height;
+      minX = Math.min(minX, clientX);
+      minY = Math.min(minY, clientY);
+      maxX = Math.max(maxX, clientX);
+      maxY = Math.max(maxY, clientY);
+    }
+
+    return {
+      left: minX,
+      top: minY,
+      width: Math.max(1, maxX - minX),
+      height: Math.max(1, maxY - minY)
+    };
   }
 
   private updateTutorialSpotStyles(): void {
@@ -2126,6 +2623,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         wrapper,
         friendsContainer,
         4
+      ),
+      meadow: this.gameTutorialService.getClientRectSpotStyle(
+        wrapper,
+        this.getDoormatClientRect(),
+        10
       )
     };
   }
@@ -2601,6 +3103,14 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.movePetsOutOfDecor();
     this.decorService.isRoomLoaded.set(true);
 
+    if (this.hasClearedDoormat) {
+      this.hasClearedDoormat = false;
+      this.queuePlacementSave();
+      this.showToast(
+        'Moved some furniture off the doormat so your pet can go outside.'
+      );
+    }
+
     // Without stairs there would be no way back down from Floor 2.
     if (this.currentFloor === 2 && !this.findStairsPlacement()) {
       const center = this.gameScene.getWorldCenter();
@@ -2696,6 +3206,12 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     }
 
     const floor1Layout = readLayout(floor1Rows);
+    // Furniture placed before the doormat existed mustn't block the way outside.
+    const cleared = clearDoormat(floor1Layout.placements);
+    if (cleared.moved > 0) {
+      floor1Layout.placements = cleared.placements;
+      this.hasClearedDoormat = !this.roomOwnerId;
+    }
     const stairs = floor1Layout.placements.find(
       p => p.decorId === FLOOR2_STAIRS_ID
     );
@@ -2810,6 +3326,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       lastPetX: this.dog.x,
       lastPetY: this.dog.y,
       lastFloor: this.currentFloor,
+      lastLocation: this.isOutside ? 'world' : 'house',
+      lastWorldX: this.worldPosition?.x ?? this.settings?.lastWorldX ?? 0,
+      lastWorldY: this.worldPosition?.y ?? this.settings?.lastWorldY ?? 0,
       lastCameraX: this.scene.cameras.main.midPoint.x,
       lastCameraY: this.scene.cameras.main.midPoint.y,
       zoomLevel: this.currentZoom,
@@ -2819,6 +3338,17 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       musicEnabled: this.settings?.musicEnabled ?? true,
       neighborhoodPanelCollapsed: this.friendService.isCollapsed()
     };
+
+    // A game rebuilt later this session (e.g. the debug toggle) resumes from these.
+    if (this.settings) {
+      this.settings = {
+        ...this.settings,
+        lastFloor: settings.lastFloor,
+        lastLocation: settings.lastLocation,
+        lastWorldX: settings.lastWorldX,
+        lastWorldY: settings.lastWorldY
+      };
+    }
 
     if (delayMs <= 0) {
       this.settingsSaveTimeout = null;
@@ -3058,6 +3588,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         },
         getLocalFloor: () => this.currentFloor,
         onRemoteChatReceived: (userId, message, remotePet) => {
+          // While outside, the house scene's clock is asleep, so delayed bubble fade-outs would
+          // freeze and stack up until the player came back inside.
+          if (this.isOutside) return;
           const bubbles = this.remoteChatBubbles.get(userId) || [];
           this.chatService.renderChatBubble(
             message,
@@ -3394,6 +3927,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
     if (this.pressedArrowKeys.size === 0 && !this.currentJoystickDirection) {
       this.bedtime?.inputReleased();
+      this.isExitBlockedUntilRelease = false;
     }
 
     if (!this.isMoving && !this.bedtime?.isBusy) {
@@ -3475,13 +4009,14 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.syncPetShadow(this.dog);
     this.remotePets.forEach(remotePet => this.syncPetShadow(remotePet));
 
+    const restBob = this.scene ? sleepCloudBob(this.scene) : 0;
     this.remoteRestIcons.forEach((icon, userId) => {
       const remotePet = this.remotePets.get(userId);
       if (!remotePet || !icon.active) {
         return;
       }
       icon.x = remotePet.x + this.restIconOffsetX;
-      icon.y = remotePet.y - this.restIconOffsetY;
+      icon.y = remotePet.y - this.restIconOffsetY + restBob;
     });
 
     this.updateKickToolboxPosition();
@@ -3496,14 +4031,11 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       if (isLocalIdle && this.dog) {
         if (!this.localRestIcon && this.scene) {
           this.setDogSleeping();
-          this.localRestIcon = this.scene.add
-            .image(
-              this.dog.x + this.restIconOffsetX,
-              this.dog.y - this.restIconOffsetY,
-              'rest'
-            )
-            .setScale(this.restIconScale)
-            .setDepth(26);
+          this.localRestIcon = createSleepCloud(
+            this.scene,
+            this.dog.x + this.restIconOffsetX,
+            this.dog.y - this.restIconOffsetY + restBob
+          );
         }
       } else if (this.localRestIcon) {
         this.localRestIcon.destroy();
@@ -3512,7 +4044,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
       if (this.localRestIcon && this.localRestIcon.active && this.dog) {
         this.localRestIcon.x = this.dog.x + this.restIconOffsetX;
-        this.localRestIcon.y = this.dog.y - this.restIconOffsetY;
+        this.localRestIcon.y = this.dog.y - this.restIconOffsetY + restBob;
       }
     }
 

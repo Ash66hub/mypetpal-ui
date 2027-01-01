@@ -16,13 +16,18 @@
       class="tutorial-spot tutorial-spot-friends"
       [ngStyle]="tutorialSpotStyles['friends']"
       [class.active]="tutorialStep.target === 'friends'"></div>
+    <div
+      class="tutorial-spot tutorial-spot-meadow"
+      [ngStyle]="tutorialSpotStyles['meadow']"
+      [class.active]="tutorialStep.target === 'meadow'"></div>
 
     <div
       class="tutorial-card"
       [class.welcome-step]="tutorialStep.target === 'welcome'"
       [class.pet-step]="tutorialStep.target === 'pet'"
       [class.decor-step]="tutorialStep.target === 'decor'"
-      [class.friends-step]="tutorialStep.target === 'friends'">
+      [class.friends-step]="tutorialStep.target === 'friends'"
+      [class.meadow-step]="tutorialStep.target === 'meadow'">
       <div class="tutorial-progress">
         Step {{ stepIndex + 1 }} of {{ totalSteps }}
       </div>

@@ -10,6 +10,9 @@ import { GridPoint } from './grid-types';
 
 export { GRID_COLS, GRID_ROWS, SPRITE_SCALE };
 
+/** Keeps the pet's feet this far (in cells) off the very edge of the floor. */
+export const FLOOR_MARGIN = 0.14;
+
 /** A pet sprite's feet, in world px below its centre. */
 export const PET_FOOT_Y = 10;
 
