@@ -17,10 +17,9 @@
 }
 
 :host {
+    position: fixed;
+    inset: 0;
     display: block;
-    height: 100vh;
-    height: 100dvh;
-    width: 100vw;
     overflow: hidden;
     background: linear-gradient(180deg, #10122b 0%, #15193b 100%);
 }
@@ -69,7 +68,7 @@
 
 app-top-bar{
     display: block;
-    height: 68px;
+    height: calc(68px + env(safe-area-inset-top));
     width: 100%;
     overflow: hidden;
     position: relative;
@@ -77,8 +76,7 @@ app-top-bar{
 }
 
 .app-body {
-    height: calc(100vh - 68px);
-    height: calc(100dvh - 68px);
+    height: calc(100% - 68px - env(safe-area-inset-top));
     width: 100%;
     overflow: hidden;
     position: relative;
@@ -88,8 +86,7 @@ app-top-bar{
         linear-gradient(145deg, #161a3d 0%, #111431 55%, #0e1026 100%);
 
     &.full-screen {
-        height: 100vh;
-        height: 100dvh;
+        height: 100%;
         overflow-x: hidden;
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
@@ -100,12 +97,10 @@ app-top-bar{
     }
 
     &.with-banner {
-        height: calc(100vh - 108px);
-        height: calc(100dvh - 108px);
+        height: calc(100% - 108px - env(safe-area-inset-top));
     }
 
     &.full-screen.with-banner {
-        height: calc(100vh - 40px);
-        height: calc(100dvh - 40px);
+        height: calc(100% - 40px);
     }
 }
