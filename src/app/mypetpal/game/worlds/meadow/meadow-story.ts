@@ -2,7 +2,7 @@ import { WorldTile } from '../../world/world-map';
 import { defineStory, say } from '../../story/story-types';
 
 /** What the boat takes to build. The API has the same rules (Stories/MeadowStory.cs). */
-const BOAT_WOOD = 10;
+const BOAT_WOOD = 25;
 const BOAT_LEVEL = 5;
 /** How long Clover wants the player to resist the junk. */
 const TREAT_SCORE = 2500;
