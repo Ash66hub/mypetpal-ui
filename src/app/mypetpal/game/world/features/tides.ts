@@ -16,6 +16,8 @@ const WATER_COLOR = 0x2a9db5;
 const FOAM_COLOR = 0xd8f1fb;
 /** Over the ground, under rocks and palms (1), so they stick up out of the water. */
 const WATER_DEPTH = 0.6;
+/** Over the obstacles layer (1) so it hides the static sand/foam strip on WorldTile.Surf at high tide. */
+const SURF_COVER_DEPTH = 1.2;
 const WATER_ALPHA = 1;
 /** Covers the static wet-sand and foam strip baked into the top 4 art px of WorldTile.Surf (4 * 2px). */
 const SURF_COVER_PX = 8;
@@ -105,6 +107,7 @@ export function coverAt(
 export class Tides implements WorldFeature {
   private context!: WorldContext;
   private water!: Phaser.GameObjects.Graphics;
+  private surfCover!: Phaser.GameObjects.Graphics;
   private tiles: TidalTile[] = [];
   private farthest = 1;
   private level = -1;
@@ -119,6 +122,7 @@ export class Tides implements WorldFeature {
     this.tiles = findTidalTiles(context.layers);
     this.farthest = Math.max(1, ...this.tiles.map(({ distance }) => distance));
     this.water = context.scene.add.graphics().setDepth(WATER_DEPTH);
+    this.surfCover = context.scene.add.graphics().setDepth(SURF_COVER_DEPTH);
     this.tide = tideAt(this.clock());
     this.draw(waterLevel(this.clock()));
   }
@@ -138,9 +142,10 @@ export class Tides implements WorldFeature {
   /** The sea `level` of the way in (0 to 1): tiles nearest it first, with foam where it's got to. */
   private draw(level: number): void {
     this.level = level;
-    const { water, farthest, context } = this;
+    const { water, surfCover, farthest, context } = this;
     const { obstacles } = context.layers;
     water.clear();
+    surfCover.clear();
     for (const tile of this.tiles) {
       const { col, row, distance } = tile;
       const cover = coverAt(distance, level, farthest);
@@ -148,14 +153,24 @@ export class Tides implements WorldFeature {
       if (cover === 0) continue;
       const x = col * WORLD_TILE_SIZE;
       const y = row * WORLD_TILE_SIZE;
-      const aboveSurf = obstacles[row + 1]?.[col] === WorldTile.Surf;
-      const height = aboveSurf
-        ? WORLD_TILE_SIZE + SURF_COVER_PX
-        : WORLD_TILE_SIZE;
       // Avoid 1px hairlines between adjacent flooded tiles at fractional zoom levels.
       const pad = 0.5;
       water.fillStyle(WATER_COLOR, WATER_ALPHA * cover);
-      water.fillRect(x - pad, y - pad, WORLD_TILE_SIZE + pad * 2, height + pad * 2);
+      water.fillRect(
+        x - pad,
+        y - pad,
+        WORLD_TILE_SIZE + pad * 2,
+        WORLD_TILE_SIZE + pad * 2
+      );
+      if (obstacles[row + 1]?.[col] === WorldTile.Surf) {
+        surfCover.fillStyle(WATER_COLOR, WATER_ALPHA * cover);
+        surfCover.fillRect(
+          x - pad,
+          y + WORLD_TILE_SIZE - pad,
+          WORLD_TILE_SIZE + pad * 2,
+          SURF_COVER_PX + pad * 2
+        );
+      }
       if (cover < 1) {
         // The edge of the water, just reaching this tile
         water.fillStyle(FOAM_COLOR, 0.6 * cover);
