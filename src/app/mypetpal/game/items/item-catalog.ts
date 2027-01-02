@@ -42,7 +42,8 @@ const CATALOG = {
   boat: {
     name: 'Boat',
     icon: '🛶',
-    description: 'Waiting for you at the river.'
+    description: 'Waiting for you at the Meadow harbour.',
+    kind: 'tool'
   },
   'boat-manual': {
     name: 'Boat Manual',
