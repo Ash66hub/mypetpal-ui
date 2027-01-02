@@ -1,5 +1,5 @@
 import * as Phaser from 'phaser';
-import { NpcLook } from './npcs';
+import { NpcAccessory, NpcLook } from './npcs';
 
 const FRAME_SIZE = 32;
 
@@ -38,6 +38,9 @@ export function ensureNpcTexture(
     const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
     recolour(image.data, look);
     ctx.putImageData(image, 0, 0);
+    if (look.accessories?.length) {
+      drawAccessories(ctx, canvas.width, look.accessories);
+    }
 
     const texture = scene.textures.addCanvas(key, canvas);
     if (!texture) return;
@@ -120,4 +123,115 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
     Math.round(channel(h) * 255),
     Math.round(channel(h - 1 / 3) * 255)
   ];
+}
+
+/** Paints themed pixel-art outfits/accessories onto the 4 standing facing frames. */
+function drawAccessories(
+  ctx: CanvasRenderingContext2D,
+  sheetWidth: number,
+  accessories: readonly NpcAccessory[]
+): void {
+  const columns = Math.floor(sheetWidth / FRAME_SIZE);
+  const frameOrigin = (frame: number) => ({
+    x: (frame % columns) * FRAME_SIZE,
+    y: Math.floor(frame / columns) * FRAME_SIZE
+  });
+
+  const px = (
+    ox: number,
+    oy: number,
+    x: number,
+    y: number,
+    color: string,
+    w = 1,
+    h = 1
+  ) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(ox + x, oy + y, w, h);
+  };
+
+  for (const accessory of accessories) {
+    for (const [facing, frame] of Object.entries(NPC_FACING_FRAMES) as [
+      keyof typeof NPC_FACING_FRAMES,
+      number
+    ][]) {
+      const { x: ox, y: oy } = frameOrigin(frame);
+      if (accessory === 'sunglasses') {
+        if (facing === 'down') {
+          // Dark frames & bridge across both eyes (y=12..13)
+          px(ox, oy, 12, 12, '#141a2e', 3, 2);
+          px(ox, oy, 15, 12, '#141a2e', 2, 1);
+          px(ox, oy, 17, 12, '#141a2e', 3, 2);
+          // Lens glints
+          px(ox, oy, 13, 12, '#58e1d0', 1, 1);
+          px(ox, oy, 18, 12, '#58e1d0', 1, 1);
+        } else if (facing === 'right') {
+          px(ox, oy, 16, 12, '#141a2e', 4, 2);
+          px(ox, oy, 13, 12, '#141a2e', 3, 1);
+          px(ox, oy, 18, 12, '#58e1d0', 1, 1);
+        } else if (facing === 'left') {
+          px(ox, oy, 12, 12, '#141a2e', 4, 2);
+          px(ox, oy, 16, 12, '#141a2e', 3, 1);
+          px(ox, oy, 13, 12, '#58e1d0', 1, 1);
+        }
+      } else if (accessory === 'trunks') {
+        if (facing === 'down' || facing === 'up') {
+          // Ocean-teal swim trunks with crisp white stripe
+          px(ox, oy, 13, 20, '#0f9b9b', 6, 3);
+          px(ox, oy, 13, 20, '#f4f1ea', 6, 1);
+          px(ox, oy, 13, 21, '#12c2b6', 2, 2);
+          px(ox, oy, 17, 21, '#0b7278', 2, 2);
+        } else {
+          px(ox, oy, 14, 20, '#0f9b9b', 4, 3);
+          px(ox, oy, 14, 20, '#f4f1ea', 4, 1);
+        }
+      } else if (accessory === 'lifeguard') {
+        // Red sun visor on forehead + red lifeguard swimsuit with white stripe
+        if (facing === 'down') {
+          px(ox, oy, 12, 9, '#d63031', 8, 2);
+          px(ox, oy, 12, 10, '#f4f1ea', 8, 1);
+          px(ox, oy, 13, 18, '#d63031', 6, 4);
+          px(ox, oy, 13, 20, '#f4f1ea', 6, 1);
+          px(ox, oy, 14, 18, '#ff7675', 1, 2);
+        } else if (facing === 'up') {
+          px(ox, oy, 12, 9, '#b22222', 8, 2);
+          px(ox, oy, 13, 18, '#d63031', 6, 4);
+          px(ox, oy, 13, 20, '#f4f1ea', 6, 1);
+        } else if (facing === 'right') {
+          px(ox, oy, 14, 9, '#d63031', 5, 2);
+          px(ox, oy, 18, 10, '#f4f1ea', 3, 1);
+          px(ox, oy, 14, 18, '#d63031', 4, 4);
+          px(ox, oy, 14, 20, '#f4f1ea', 4, 1);
+        } else {
+          px(ox, oy, 13, 9, '#d63031', 5, 2);
+          px(ox, oy, 11, 10, '#f4f1ea', 3, 1);
+          px(ox, oy, 14, 18, '#d63031', 4, 4);
+          px(ox, oy, 14, 20, '#f4f1ea', 4, 1);
+        }
+      } else if (accessory === 'captain-hat') {
+        if (facing === 'down' || facing === 'up') {
+          // Crisp white captain's crown, navy band & visor, tiny gold badge
+          px(ox, oy, 12, 5, '#1b2a4a', 8, 1);
+          px(ox, oy, 11, 6, '#f4f1ea', 10, 2);
+          px(ox, oy, 12, 8, '#1b2a4a', 8, 1);
+          if (facing === 'down') {
+            px(ox, oy, 11, 9, '#0f172a', 10, 1);
+            px(ox, oy, 15, 6, '#f4c150', 2, 1);
+          }
+        } else if (facing === 'right') {
+          px(ox, oy, 13, 5, '#1b2a4a', 6, 1);
+          px(ox, oy, 12, 6, '#f4f1ea', 8, 2);
+          px(ox, oy, 13, 8, '#1b2a4a', 7, 1);
+          px(ox, oy, 16, 9, '#0f172a', 5, 1);
+          px(ox, oy, 17, 6, '#f4c150', 1, 1);
+        } else {
+          px(ox, oy, 13, 5, '#1b2a4a', 6, 1);
+          px(ox, oy, 12, 6, '#f4f1ea', 8, 2);
+          px(ox, oy, 12, 8, '#1b2a4a', 7, 1);
+          px(ox, oy, 11, 9, '#0f172a', 5, 1);
+          px(ox, oy, 14, 6, '#f4c150', 1, 1);
+        }
+      }
+    }
+  }
 }

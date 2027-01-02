@@ -18,7 +18,8 @@ export const BEACH_NPCS: readonly WorldNpc[] = [
       sheet: 'GoldenRetriever_spritesheet',
       hue: -25,
       saturation: 1.2,
-      lightness: 1
+      lightness: 1,
+      accessories: ['lifeguard']
     },
     // Watching the water from the tide line
     tile: { col: 26, row: 33 },
@@ -32,7 +33,8 @@ export const BEACH_NPCS: readonly WorldNpc[] = [
       sheet: 'GoldenRetriever_spritesheet',
       hue: 0,
       saturation: 0.1,
-      lightness: 1.1
+      lightness: 1.1,
+      accessories: ['captain-hat']
     },
     // On the boardwalk, outside his shack
     tile: { col: 11, row: 19 },
@@ -46,7 +48,8 @@ export const BEACH_NPCS: readonly WorldNpc[] = [
       sheet: 'GoldenRetriever_spritesheet',
       hue: 10,
       saturation: 1,
-      lightness: 1.25
+      lightness: 1.25,
+      accessories: ['sunglasses', 'trunks']
     },
     // By the waves
     tile: { col: 12, row: 34 },

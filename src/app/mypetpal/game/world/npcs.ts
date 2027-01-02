@@ -7,6 +7,12 @@ import { TilePoint, WORLD_TILE_SIZE, tileCenter } from './world-map';
 
 export type Facing = 'up' | 'down' | 'left' | 'right';
 
+export type NpcAccessory =
+  | 'sunglasses'
+  | 'trunks'
+  | 'lifeguard'
+  | 'captain-hat';
+
 /** A recolour of one of the pet sprite sheets, so characters look like other pets. */
 export interface NpcLook {
   /** The pet sprite sheet to recolour (in /assets). */
@@ -16,6 +22,8 @@ export interface NpcLook {
   /** Saturation and lightness multipliers. */
   saturation: number;
   lightness: number;
+  /** Optional pixel-art outfits/accessories painted onto the standing frames. */
+  accessories?: readonly NpcAccessory[];
 }
 
 export interface WorldNpc {
