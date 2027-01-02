@@ -5,6 +5,7 @@ export const BEACH_NPCS: readonly WorldNpc[] = [
   {
     id: 'pepper',
     name: 'Pepper',
+    spritePath: '/assets/npcs/pepper.png',
     look: PEPPER_LOOK,
     // At the foot of the dock, where he lands when he jumps out of the boat
     tile: { col: 23, row: 7 },

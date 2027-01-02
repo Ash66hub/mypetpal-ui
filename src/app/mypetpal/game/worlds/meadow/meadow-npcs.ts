@@ -12,6 +12,7 @@ export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
     id: 'biscuit',
     name: 'Biscuit',
+    spritePath: '/assets/npcs/biscuit.png',
     look: {
       sheet: 'GoldenRetriever_spritesheet',
       hue: 0,
@@ -25,6 +26,7 @@ export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
     id: 'mochi',
     name: 'Mochi',
+    spritePath: '/assets/npcs/mochi.png',
     look: { sheet: 'Cat_spritesheet', hue: 0, saturation: 0, lightness: 0.9 },
     tile: { col: 12, row: 24 },
     facing: 'down',
@@ -33,6 +35,7 @@ export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
     id: 'pepper',
     name: 'Pepper',
+    spritePath: '/assets/npcs/pepper.png',
     look: PEPPER_LOOK,
     tile: { col: 26, row: 19 },
     facing: 'down',
@@ -41,6 +44,7 @@ export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
     id: 'clover',
     name: 'Clover',
+    spritePath: '/assets/npcs/clover.png',
     look: { sheet: 'Cat_spritesheet', hue: 5, saturation: 1, lightness: 0.68 },
     tile: { col: 32, row: 22 },
     facing: 'left',
@@ -49,6 +53,7 @@ export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
     id: 'bramble',
     name: 'Bramble',
+    spritePath: '/assets/npcs/bramble.png',
     look: {
       sheet: 'Cat_spritesheet',
       hue: 205,
