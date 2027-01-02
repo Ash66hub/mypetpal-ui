@@ -280,11 +280,6 @@ export class LoginComponent implements OnInit {
   }
 
   private async tryCompleteGoogleSignIn(): Promise<void> {
-    const hasLocalToken = localStorage.getItem('token');
-    if (hasLocalToken) {
-      return;
-    }
-
     const hasOAuthCallback = this.isOAuthCallbackUrl();
     if (!hasOAuthCallback) {
       return;
@@ -297,7 +292,14 @@ export class LoginComponent implements OnInit {
       const accessToken =
         await this.socialAuthService.getGoogleAccessTokenFromSession();
       if (!accessToken) {
-        this.loading = false;
+        console.error(
+          'Google sign-in callback returned no Supabase session token.'
+        );
+        this.googleLoginFailed = true;
+        this.cleanUpOAuthCallbackUrl();
+        this.snackbarService.openSnackbarWithAction(
+          'Google sign-in could not be completed. Please try again.'
+        );
         return;
       }
 
@@ -307,13 +309,15 @@ export class LoginComponent implements OnInit {
       navigationStarted = await this.routeAfterAuthentication();
     } catch (error) {
       const httpError = error as HttpErrorResponse;
-      console.error('Google sign-in failed', httpError);
+      console.error('Google sign-in failed', error);
       this.googleLoginFailed = true;
-      this.loading = false;
+      this.cleanUpOAuthCallbackUrl();
       const message =
         typeof httpError?.error === 'string' && httpError.error.trim()
           ? httpError.error
-          : 'Google sign-in could not be completed.';
+          : error instanceof Error && error.message.trim()
+            ? error.message
+            : 'Google sign-in could not be completed.';
       this.snackbarService.openSnackbarWithAction(message);
     } finally {
       if (!navigationStarted) {

@@ -37,30 +37,45 @@ export class SocialAuthService {
     }
   }
 
-  public async getGoogleAccessTokenFromSession(): Promise<string | null> {
-    if (!this.supabase) {
+  public getOAuthErrorFromUrl(): string | null {
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const error = query.get('error') || hash.get('error');
+    if (!error) {
       return null;
     }
 
-    const { data, error } = await this.supabase.auth.getSession();
-    if (error) {
-      throw error;
+    const description =
+      query.get('error_description') || hash.get('error_description');
+    return description || error;
+  }
+
+  public async getGoogleAccessTokenFromSession(): Promise<string | null> {
+    if (!this.supabase) {
+      throw new Error(
+        'Supabase auth is not configured in environment settings.'
+      );
     }
 
-    if (data.session?.access_token) {
-      return data.session.access_token;
+    const oauthError = this.getOAuthErrorFromUrl();
+    if (oauthError) {
+      throw new Error(oauthError);
     }
 
-    // In supabase-js v2, OAuth callback exchange (?code= / #access_token=) can
-    // finish asynchronously right after component init. Wait briefly for it.
-    return new Promise<string | null>(resolve => {
+    // Subscribe before calling getSession() so we cannot miss an auth event
+    // fired while the OAuth callback (?code= / #access_token=) is exchanging.
+    return new Promise<string | null>((resolve, reject) => {
       let settled = false;
-      const finish = (token: string | null) => {
+      const finish = (token: string | null, err?: unknown) => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
         subscription.unsubscribe();
-        resolve(token);
+        if (err !== undefined) {
+          reject(err);
+        } else {
+          resolve(token);
+        }
       };
 
       const timeout = window.setTimeout(() => finish(null), 6000);
@@ -71,6 +86,16 @@ export class SocialAuthService {
           finish(session.access_token);
         }
       });
+
+      this.supabase!.auth.getSession()
+        .then(({ data, error }) => {
+          if (error) {
+            finish(null, error);
+          } else if (data.session?.access_token) {
+            finish(data.session.access_token);
+          }
+        })
+        .catch(err => finish(null, err));
     });
   }
 
