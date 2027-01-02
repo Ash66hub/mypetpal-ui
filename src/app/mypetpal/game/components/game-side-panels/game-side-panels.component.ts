@@ -12,6 +12,7 @@ import { DecorPanelComponent } from '../../../feature/decor-panel/decor-panel.co
 import { SocialPanelComponent } from '../../../feature/social-panel/social-panel.component';
 import { MinigamesPanelComponent } from '../minigames-panel/minigames-panel.component';
 import { BagPanelComponent } from '../bag-panel/bag-panel.component';
+import type { ItemId } from '../../items/item-catalog';
 import { GameProgress } from '../../progress/game-progress';
 import { AvailableRecipe } from '../../story/story-engine';
 import { LeftPanelTabsComponent, LeftPanelId } from '../left-panel-tabs/left-panel-tabs.component';
@@ -43,11 +44,15 @@ export class GameSidePanelsComponent implements OnChanges {
   @Input() currentVisitorIds: number[] = [];
   @Input() bag: GameProgress['bag'] = {};
   @Input() recipes: readonly AvailableRecipe[] = [];
+  @Input() unlockedMinigames: readonly string[] = [];
   @Input() making: string | null = null;
 
   @Output() returnHome = new EventEmitter<void>();
   @Output() launchMinigame = new EventEmitter<string>();
   @Output() make = new EventEmitter<AvailableRecipe>();
+  @Input() held: ItemId | null = null;
+  @Output() use = new EventEmitter<ItemId>();
+  @Output() putAway = new EventEmitter<void>();
 
   public activeSidePanel: LeftPanelId | null = null;
   public isManuallyCollapsed = false;

@@ -80,7 +80,7 @@ import {
 import { ProgressService } from '../../core/progress/progress.service';
 import { MinigameResult } from './minigames/minigame';
 import { StoryDirector } from './story/story-director';
-import { availableRecipes } from './story/story-engine';
+import { availableRecipes, unlockedMinigames } from './story/story-engine';
 import { STORIES } from './story/story-registry';
 import type { WorldDefinition } from './worlds/world-definition';
 import { HOME_WORLD, WORLDS, findWorld } from './worlds/world-registry';
@@ -113,6 +113,10 @@ const WORLD_ZOOM_STEP = 0.5;
 
 /** How long a reload waits for the house before showing it, when the pet was last outside (ms). */
 const RETURN_WAIT_MS = 10_000;
+/** How long each toast stays up (ms). */
+const TOAST_MS = 4000;
+/** Toasts waiting beyond this many drop the oldest, so a burst can't hold them up for long. */
+const MAX_QUEUED_TOASTS = 4;
 
 /** Somewhere the pet can be, and go back to. */
 type PetPlace =
@@ -143,7 +147,8 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public toastIcon = '⚠️';
   private decorLoadSub?: Subscription;
   private isPlacementSaveQueued = false;
-  private toastTimeout: any;
+  private toastTimeout: ReturnType<typeof setTimeout> | null = null;
+  private readonly toastQueue: { message: string; icon: string }[] = [];
 
   public currentPlayerLevel = 1;
   public currentPlayerExp = 0;
@@ -210,9 +215,16 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     showToast: (message, icon) => this.showToast(message, icon),
     showPickup: icon => this.getWorldScene()?.showPickup(icon),
     setTalking: talking => this.getWorldScene()?.setTalking(talking),
-    openMinigame: minigame => this.handleLaunchMinigame(minigame)
+    openMinigame: minigame => this.handleLaunchMinigame(minigame),
+    setHeld: itemId => this.getWorldScene()?.setHeldItem(itemId),
+    petGround: () =>
+      this.isOutside ? (this.getWorldScene()?.getPetGround() ?? null) : null
   });
   public readonly bag = computed(() => this.progressService.progress().bag);
+  /** What's in the mini-games panel: the starters, and any beaten in a story. */
+  public readonly unlockedMinigames = computed(() =>
+    unlockedMinigames(this.progressService.progress(), STORIES)
+  );
   public readonly recipes = computed(() =>
     availableRecipes(
       STORIES,
@@ -497,6 +509,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.stopWaitingToReturn();
+    if (this.toastTimeout) clearTimeout(this.toastTimeout);
+    this.toastTimeout = null;
+    this.toastQueue.length = 0;
     // Up to date, rather than where the pet was when it last stopped
     if (this.isOutside) this.saveUserSettings();
     this.unsubscribeLayoutSaver?.();
@@ -586,10 +601,16 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
 
   @HostListener('window:debug-toggled', ['$event'])
   onDebugToggled(event: Event): void {
-    const { resetStoryId } =
-      (event as CustomEvent<{ resetStoryId?: string | null }>).detail ?? {};
+    const { resetStoryId, jumpStoryId } =
+      (
+        event as CustomEvent<{
+          resetStoryId?: string | null;
+          jumpStoryId?: string;
+        }>
+      ).detail ?? {};
     this.story.cancel();
     if (resetStoryId) this.leaveResetWorld(resetStoryId);
+    if (jumpStoryId) this.goToStoryWorld(jumpStoryId);
     // The rebuilt game puts the pet back here.
     this.saveUserSettings(0);
     this.resetRoomLayout();
@@ -1586,7 +1607,27 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       })
     );
     world.events.on(WORLD_EVENTS.ExitReached, () =>
-      this.ngZone.run(() => this.story.reachExit())
+      this.ngZone.run(() => {
+        if (this.story.reachExit()) this.leaveExit();
+      })
+    );
+    world.events.on(
+      WORLD_EVENTS.TravelRequested,
+      ({ worldId }: { worldId: string }) =>
+        this.ngZone.run(() => {
+          const next = findWorld(worldId);
+          if (next) this.travelTo(next);
+        })
+    );
+    world.events.on(
+      WORLD_EVENTS.StepReached,
+      ({ stepId }: { stepId: string }) =>
+        this.ngZone.run(() => this.story.reachStep(stepId))
+    );
+    world.events.on(
+      WORLD_EVENTS.ToastRequested,
+      ({ message, icon }: { message: string; icon: string }) =>
+        this.ngZone.run(() => this.showToast(message, icon))
     );
     // The world may start while a chat box has focus; its arrow keys must stay off then too.
     world.events.on(Phaser.Scenes.Events.CREATE, () => {
@@ -1772,11 +1813,12 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.saveUserSettings();
   }
 
-  /** From one world straight to another. */
+  /** From one world straight to another, arriving where the way from this one comes in. */
   private travelTo(world: WorldDefinition): void {
     const game = this.game;
     const scene = this.getWorldScene();
     if (!game || !scene || !this.isOutside || this.isWorldTransitioning) return;
+    const arrival = world.arrivals?.[this.currentWorld.id];
     this.isWorldTransitioning = true;
     scene.freeze();
     scene.fadeOutThen(FLOOR_FADE_MS, () => {
@@ -1784,7 +1826,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
         this.isWorldTransitioning = false;
         return;
       }
-      this.startWorld(world, null);
+      this.startWorld(world, arrival ? entryPosition({ entry: arrival }) : null);
     });
   }
 
@@ -1908,11 +1950,30 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.router.navigate(['/game']);
   }
 
+  /**
+   * Shows a message for a few seconds. Messages that come while one is up wait their turn, so a
+   * quick run of them (like lighting the lighthouse) can all be read.
+   */
   public showToast(message: string, icon = '⚠️'): void {
-    if (this.toastTimeout) clearTimeout(this.toastTimeout);
-    this.toastMessage = message;
-    this.toastIcon = icon;
-    this.toastTimeout = setTimeout(() => (this.toastMessage = null), 3000);
+    const isWaiting =
+      this.toastMessage === message ||
+      this.toastQueue.some(queued => queued.message === message);
+    if (isWaiting) return;
+    this.toastQueue.push({ message, icon });
+    if (this.toastQueue.length > MAX_QUEUED_TOASTS) this.toastQueue.shift();
+    if (!this.toastTimeout) this.showNextToast();
+  }
+
+  private showNextToast(): void {
+    const next = this.toastQueue.shift();
+    if (!next) {
+      this.toastMessage = null;
+      this.toastTimeout = null;
+      return;
+    }
+    this.toastMessage = next.message;
+    this.toastIcon = next.icon;
+    this.toastTimeout = setTimeout(() => this.showNextToast(), TOAST_MS);
   }
 
   public getExpForNextLevel(): number {
@@ -2730,6 +2791,14 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const world =
       WORLDS.find(({ exit }) => exit?.leadsTo === place.world.id) ?? HOME_WORLD;
     this.placeToReturnTo = { kind: 'world', world, ...entryPosition(world) };
+  }
+
+  /** Developer mode has jumped to part of a story: the pet goes to that story's world. */
+  private goToStoryWorld(storyId: string): void {
+    const world = WORLDS.find(({ story }) => story?.id === storyId);
+    if (world) {
+      this.placeToReturnTo = { kind: 'world', world, ...entryPosition(world) };
+    }
   }
 
   /** Where the pet was outside when it was last saved, if this is its own game. */

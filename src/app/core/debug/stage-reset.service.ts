@@ -7,7 +7,7 @@ import { ConfirmDialogComponent } from '../../shared/dialogs/confirm-dialog.comp
 import { SnackbarService } from '../../shared/snackbar/snackbar.service';
 import { ProgressService } from '../progress/progress.service';
 
-/** Lets a developer play the latest stage again. */
+/** Lets a developer play the latest stage again, or go straight to any part of any stage. */
 @Injectable({
   providedIn: 'root'
 })
@@ -48,6 +48,20 @@ export class StageResetService {
     } catch (error) {
       this.snackbar.openSnackbarWithAction((error as Error).message);
       return null;
+    }
+  }
+
+  /** Puts the player at a step of a story. Returns whether that worked. */
+  async jump(storyId: string, stepId: string): Promise<boolean> {
+    const userId = Number(localStorage.getItem('userId'));
+    if (!userId) return false;
+    await this.progress.load(userId);
+    try {
+      await this.progress.jumpTo(storyId, stepId);
+      return true;
+    } catch (error) {
+      this.snackbar.openSnackbarWithAction((error as Error).message);
+      return false;
     }
   }
 }

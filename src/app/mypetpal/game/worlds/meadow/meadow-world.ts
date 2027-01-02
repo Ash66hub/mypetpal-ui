@@ -7,12 +7,16 @@ import { MEADOW_NPCS } from './meadow-npcs';
 import { MEADOW_STORY } from './meadow-story';
 
 const FRONT_DOOR = findTile('D', MEADOW_ROWS);
+/** The shore end of the dock. */
+const DOCK = findTile('d', MEADOW_ROWS);
 
 /** Stage 1: the meadow around the pet's house. */
 export const MEADOW: WorldDefinition = {
   id: 'meadow',
   rows: MEADOW_ROWS,
   entry: { col: FRONT_DOOR.col, row: FRONT_DOOR.row + 1 },
+  // Sailing back from the beach, the pet gets out onto the dock
+  arrivals: { beach: DOCK },
   backgroundColor: '#1b5e20',
   npcs: MEADOW_NPCS,
   story: MEADOW_STORY,
@@ -22,12 +26,12 @@ export const MEADOW: WorldDefinition = {
   ],
   exit: {
     reaches: 'Crossed',
-    // Add leadsTo: 'beach' once Stage 2 exists
+    leadsTo: 'beach',
     card: {
       icon: '🏖️',
       title: 'Stage 1 complete!',
-      message: 'You made it across the river. The Beach is coming soon.',
-      action: 'Back to the meadow'
+      message: 'You made it across the river to the Beach!',
+      action: 'Step onto the sand'
     }
   }
 };

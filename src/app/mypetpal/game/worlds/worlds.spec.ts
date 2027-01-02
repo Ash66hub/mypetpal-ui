@@ -52,7 +52,8 @@ function waysToReach(
       'reaches' in rule && rule.reaches === id ? ['find'] : []
     ),
     ...(story.recipes ?? []).flatMap(r => (r.reaches === id ? ['recipe'] : [])),
-    ...(world.exit?.reaches === id ? ['exit'] : [])
+    ...(world.exit?.reaches === id ? ['exit'] : []),
+    ...(world.featureSteps?.includes(id) ? ['feature'] : [])
   ];
 }
 
@@ -113,6 +114,18 @@ describe('worlds', () => {
           );
           expect(beside.some(key => reachable.has(key)))
             .withContext(`${id} can be walked up to`)
+            .toBeTrue();
+        }
+      });
+
+      it('has the pet arrive from other worlds somewhere it can stand', () => {
+        for (const [from, entry] of Object.entries(world.arrivals ?? {})) {
+          expect(findWorld(from)).withContext(from).not.toBeNull();
+          expect(canSpawnAt(layers, world.npcs, entryPosition({ entry })))
+            .withContext(`arriving from ${from}`)
+            .toBeTrue();
+          expect(reachable.has(keyOf(entry)))
+            .withContext(from)
             .toBeTrue();
         }
       });

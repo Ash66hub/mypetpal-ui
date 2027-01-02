@@ -78,6 +78,19 @@ export class TopBarComponent implements OnInit, OnDestroy {
     });
 
     ref.afterClosed().subscribe(async result => {
+      const jumpTo: { storyId: string; stepId: string } | undefined =
+        result?.jumpTo;
+      if (jumpTo) {
+        if (!(await this.stageReset.jump(jumpTo.storyId, jumpTo.stepId))) {
+          return;
+        }
+        window.dispatchEvent(
+          new CustomEvent('debug-toggled', {
+            detail: { debugMode: true, jumpStoryId: jumpTo.storyId }
+          })
+        );
+        return;
+      }
       if (!result?.debugToggled) return;
       const resetStoryId = result.debugMode
         ? await this.stageReset.offer()

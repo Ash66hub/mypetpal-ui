@@ -22,6 +22,7 @@
       <app-minigames-panel
         [isVisiting]="isVisiting"
         [isCollapsed]="false"
+        [unlocked]="unlockedMinigames"
         (launchMinigame)="onLaunchMinigame($event)">
       </app-minigames-panel>
     }
@@ -31,7 +32,10 @@
         [bag]="bag"
         [recipes]="recipes"
         [making]="making"
-        (make)="make.emit($event)">
+        [held]="held"
+        (make)="make.emit($event)"
+        (use)="use.emit($event)"
+        (putAway)="putAway.emit()">
       </app-bag-panel>
     }
   </div>

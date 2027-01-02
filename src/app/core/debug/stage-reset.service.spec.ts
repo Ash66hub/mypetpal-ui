@@ -13,6 +13,7 @@ import { StageResetService } from './stage-reset.service';
 describe('StageResetService', () => {
   let progress: ReturnType<typeof signal<GameProgress>>;
   let resetLatestStory: jasmine.Spy;
+  let jumpTo: jasmine.Spy;
   let open: jasmine.Spy;
   let snackbar: jasmine.Spy;
   let service: StageResetService;
@@ -24,6 +25,7 @@ describe('StageResetService', () => {
     localStorage.setItem('userId', '7');
     progress = signal<GameProgress>({ stories: { meadow: 'HasMap' }, bag: {} });
     resetLatestStory = jasmine.createSpy('resetLatestStory').and.resolveTo();
+    jumpTo = jasmine.createSpy('jumpTo').and.resolveTo();
     open = jasmine.createSpy('open');
     snackbar = jasmine.createSpy('snackbar');
     TestBed.configureTestingModule({
@@ -31,7 +33,12 @@ describe('StageResetService', () => {
         { provide: MatDialog, useValue: { open } },
         {
           provide: ProgressService,
-          useValue: { load: async () => {}, progress, resetLatestStory }
+          useValue: {
+            load: async () => {},
+            progress,
+            resetLatestStory,
+            jumpTo
+          }
         },
         {
           provide: SnackbarService,
@@ -69,6 +76,14 @@ describe('StageResetService', () => {
     answer(true);
     resetLatestStory.and.rejectWith(new Error('Try again.'));
     expect(await service.offer()).toBeNull();
+    expect(snackbar).toHaveBeenCalledOnceWith('Try again.');
+  });
+
+  it('jumps to a step, and says so if that did not work', async () => {
+    expect(await service.jump('beach', 'MetPepper')).toBeTrue();
+    expect(jumpTo).toHaveBeenCalledOnceWith('beach', 'MetPepper');
+    jumpTo.and.rejectWith(new Error('Try again.'));
+    expect(await service.jump('beach', 'MetPepper')).toBeFalse();
     expect(snackbar).toHaveBeenCalledOnceWith('Try again.');
   });
 });

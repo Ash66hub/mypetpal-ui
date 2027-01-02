@@ -129,3 +129,21 @@
   cursor: text;
   user-select: none;
 }
+
+.jump-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.jump-select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 8px;
+  border: 2px solid #4f57a8;
+  background: #191f48;
+  color: #f8f3dc;
+  font-family: var(--retro-font-body);
+  font-size: 13px;
+}

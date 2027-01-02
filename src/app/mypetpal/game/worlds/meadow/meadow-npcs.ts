@@ -1,4 +1,12 @@
-import type { WorldNpc } from '../../world/npcs';
+import type { NpcLook, WorldNpc } from '../../world/npcs';
+
+/** Pepper sails to the beach too, so he looks the same there. */
+export const PEPPER_LOOK: NpcLook = {
+  sheet: 'GoldenRetriever_spritesheet',
+  hue: -10,
+  saturation: 0.8,
+  lightness: 0.6
+};
 
 export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
@@ -25,12 +33,7 @@ export const MEADOW_NPCS: readonly WorldNpc[] = [
   {
     id: 'pepper',
     name: 'Pepper',
-    look: {
-      sheet: 'GoldenRetriever_spritesheet',
-      hue: -10,
-      saturation: 0.8,
-      lightness: 0.6
-    },
+    look: PEPPER_LOOK,
     tile: { col: 26, row: 19 },
     facing: 'down',
     greetings: ['Hey! Nice to meet you!', 'Going somewhere fun?', 'Hiya!']

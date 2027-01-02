@@ -13,13 +13,33 @@
           <span class="game-desc">How long can you resist?</span>
         </div>
       </div>
+
+      @if (unlocked.includes('crab-race')) {
+        <div class="game-card" (click)="onLaunch('crab-race')" [class.disabled]="isVisiting">
+          <div class="game-icon">🦀</div>
+          <div class="game-info">
+            <span class="game-title">Crab Race</span>
+            <span class="game-desc">Beat Shelly to the finish!</span>
+          </div>
+        </div>
+      }
+
+      @if (unlocked.includes('sandcastle-stack')) {
+        <div class="game-card" (click)="onLaunch('sandcastle-stack')" [class.disabled]="isVisiting">
+          <div class="game-icon">🏰</div>
+          <div class="game-info">
+            <span class="game-title">Sandcastle Stack</span>
+            <span class="game-desc">How high can you build it?</span>
+          </div>
+        </div>
+      }
       
-      <!-- Placeholder for future games -->
+      <!-- The rest are won on the player's adventures -->
       <div class="game-card coming-soon">
         <div class="game-icon">🔒</div>
         <div class="game-info">
           <span class="game-title">More Games</span>
-          <span class="game-desc">Coming soon!</span>
+          <span class="game-desc">Beat challenges on your adventures to unlock them!</span>
         </div>
       </div>
     </div>

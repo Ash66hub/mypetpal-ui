@@ -126,6 +126,23 @@ describe('ProgressService', () => {
     expect(service.progress()).toEqual({ stories: {}, bag: {} });
   });
 
+  it('jumps to a step in developer mode, showing what the API says it did', async () => {
+    const jump = service.jumpTo('beach', 'MetPepper');
+    const request = http.expectOne(`${urlFor(7)}/debug/jump`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
+      storyId: 'beach',
+      stepId: 'MetPepper'
+    });
+    const jumped = {
+      stories: { meadow: 'Crossed', beach: 'MetPepper' },
+      bag: { boat: 1 }
+    };
+    request.flush(jumped);
+    await jump;
+    expect(service.progress()).toEqual(jumped);
+  });
+
   it('does not leave anyone waiting, or build later, if there is no connection', async () => {
     const built = service.advanceConfirmed('meadow', 'HasMap');
     http.expectOne(MEADOW).error(new ProgressEvent('error'));

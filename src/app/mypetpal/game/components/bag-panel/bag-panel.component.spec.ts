@@ -51,4 +51,53 @@ describe('BagPanelComponent', () => {
     button().click();
     expect(make.calls.mostRecent().args[0].key).toBe('test/Built');
   });
+
+  describe('tabs', () => {
+    const names = () =>
+      [...element().querySelectorAll('.item-name')].map(
+        name => name.textContent
+      );
+    const tabs = () => [
+      ...element().querySelectorAll<HTMLButtonElement>('.bag-tabs button')
+    ];
+
+    it('keeps tools apart from items, with how many are in each', () => {
+      show({ stories: {}, bag: { wood: 4, shovel: 1, 'tide-chart': 1 } });
+      expect(names()).toEqual(['Wood']);
+      expect(tabs().map(tab => tab.textContent?.trim())).toEqual([
+        jasmine.stringContaining('Items (1)'),
+        jasmine.stringContaining('Tools (2)')
+      ]);
+      tabs()[1].click();
+      fixture.detectChanges();
+      expect(names()).toEqual(['Shovel', 'Tide Chart']);
+    });
+
+    it('offers to use the shovel, or put it away while it is out', () => {
+      const used: string[] = [];
+      fixture.componentInstance.use.subscribe(id => used.push(id));
+      fixture.componentInstance.putAway.subscribe(() => used.push('away'));
+      show({ stories: {}, bag: { shovel: 1 } });
+      tabs()[1].click();
+      fixture.detectChanges();
+      const button = () =>
+        element().querySelector<HTMLButtonElement>('.make-btn')!;
+      expect(button().textContent?.trim()).toBe('Use Shovel');
+      button().click();
+      fixture.componentRef.setInput('held', 'shovel');
+      fixture.detectChanges();
+      expect(button().textContent?.trim()).toBe('Put Away');
+      button().click();
+      expect(used).toEqual(['shovel', 'away']);
+    });
+
+    it('says when a tab is empty', () => {
+      show({ stories: {}, bag: { wood: 1 } });
+      tabs()[1].click();
+      fixture.detectChanges();
+      expect(element().querySelector('.empty')?.textContent).toContain(
+        'No tools yet'
+      );
+    });
+  });
 });

@@ -1,5 +1,5 @@
 /** The mini-games there are, by the name the game component opens them with. */
-export type MinigameId = 'avoid-the-junk';
+export type MinigameId = 'avoid-the-junk' | 'crab-race' | 'sandcastle-stack';
 
 /** How a mini-game went, once it's closed. */
 export interface MinigameResult {

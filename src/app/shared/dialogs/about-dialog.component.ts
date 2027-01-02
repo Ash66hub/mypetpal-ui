@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 import { MatDialogRef } from '@angular/material/dialog';
 import { DebugService } from '../../core/debug/debug.service';
+import { STORIES } from '../../mypetpal/game/story/story-registry';
 
 @Component({
   selector: 'app-about-dialog',
@@ -58,6 +59,27 @@ import { DebugService } from '../../core/debug/debug.service';
             and Nano banana
           </p>
 
+          @if (isDebugMode) {
+            <h3 class="privacy-title">Developer</h3>
+            <p>Go straight to a point in a stage:</p>
+            <div class="jump-row">
+              <select #jumpStep class="jump-select" aria-label="Story step">
+                @for (story of stories; track story.id) {
+                  <optgroup [label]="story.title">
+                    @for (step of story.steps; track step.id) {
+                      <option [value]="story.id + '/' + step.id">
+                        {{ step.id }}
+                      </option>
+                    }
+                  </optgroup>
+                }
+              </select>
+              <button class="btn-close" (click)="jump(jumpStep.value)">
+                Jump
+              </button>
+            </div>
+          }
+
           <h3 class="privacy-title">Privacy Policy</h3>
           <p>
             Read how MyPetPal collects and uses data:
@@ -76,6 +98,7 @@ import { DebugService } from '../../core/debug/debug.service';
   styleUrls: ['./about-dialog.component.scss']
 })
 export class AboutDialogComponent {
+  readonly stories = STORIES;
   private tapCount = 0;
   private tapTimer: any = null;
 
@@ -101,6 +124,16 @@ export class AboutDialogComponent {
       const isOn = this.debugService.toggle();
       this.dialogRef.close({ debugToggled: true, debugMode: isOn });
     }
+  }
+
+  get isDebugMode(): boolean {
+    return this.debugService.debugMode;
+  }
+
+  /** `value` is "storyId/stepId", from the list of steps. */
+  jump(value: string): void {
+    const [storyId, stepId] = value.split('/');
+    if (storyId && stepId) this.dialogRef.close({ jumpTo: { storyId, stepId } });
   }
 
   close(): void {

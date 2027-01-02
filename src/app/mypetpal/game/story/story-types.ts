@@ -1,5 +1,6 @@
 import type { ItemAmount, ItemId } from '../items/item-catalog';
 import type { MinigameId } from '../minigames/minigame';
+import type { Tide } from '../world/tide';
 import type { TilePoint, WorldTile } from '../world/world-map';
 
 /** A mini-game a character asks the player to play, straight after talking. */
@@ -26,6 +27,11 @@ export interface Conversation<S extends string = string> {
   challenge?: Challenge<S>;
   /** No "!" for this one, so the player has to find the character without help. */
   isUnmarked?: boolean;
+  /**
+   * What they say instead while the bag doesn't have everything the step this leads to takes, like
+   * "come back with 5 shells". Without one, the conversation plays anyway and the step waits.
+   */
+  waiting?: { cues: readonly Cue[] };
 }
 
 /** A character's part in a story. */
@@ -67,6 +73,10 @@ interface FindRuleBase<S extends string> {
   guaranteedBy: number;
   /** How long a searched tile has nothing more to find (ms); no wait if left out. */
   restMs?: number;
+  /** Only at this tide (see world/tide.ts); at any tide if left out. */
+  tide?: Tide;
+  /** Only while the pet is holding this, like a shovel (see StoryDirector.use). */
+  using?: ItemId;
 }
 
 /** Something the pet can find by walking around. */

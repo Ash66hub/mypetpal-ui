@@ -70,7 +70,9 @@ describe('the meadow', () => {
   it('has its dock at the end of the path, facing the beach', () => {
     const { shore, landing } = findBoatRoute(buildWorldLayers(MEADOW.rows));
     expect(MEADOW.rows[shore.row][shore.col]).toBe('=');
-    expect(MEADOW.rows[landing.row + 1][landing.col]).toBe('s');
+    // The beach's dock, which the boat pulls up at, and the grassy bank beyond it
+    const ahead = [1, 2, 3].map(i => MEADOW.rows[landing.row + i][landing.col]);
+    expect(ahead.join('')).toBe('dd.');
   });
 
   it('tells its story in the order of the script', () => {

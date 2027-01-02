@@ -1,9 +1,10 @@
-import { ITEMS } from '../items/item-catalog';
+import { ITEMS, ItemId } from '../items/item-catalog';
 import {
   GameProgress,
   hasReached,
   quantityOf
 } from '../progress/game-progress';
+import { tideAt } from '../world/tide';
 import type { TilePoint } from '../world/world-map';
 import type { FindRule, StoryDefinition, TileArea } from './story-types';
 
@@ -18,18 +19,21 @@ export class GroundSearch {
     private readonly random: () => number = Math.random
   ) {}
 
-  /** `ground` is the kind of tile it is, as a WorldTile. */
+  /** `ground` is the kind of tile it is, as a WorldTile; `using`, what the pet is holding. */
   search(
     tile: TilePoint,
     ground: number,
     progress: GameProgress,
-    now: number
+    now: number,
+    using: ItemId | null = null
   ): FindRule | null {
     return (
       this.story.finds?.find(
         rule =>
           rule.tile === ground &&
           (!rule.area || isInArea(tile, rule.area)) &&
+          (!rule.tide || rule.tide === tideAt(now)) &&
+          (!rule.using || rule.using === using) &&
           this.isActive(rule, progress) &&
           this.isRested(rule, tile, now) &&
           this.roll(rule)

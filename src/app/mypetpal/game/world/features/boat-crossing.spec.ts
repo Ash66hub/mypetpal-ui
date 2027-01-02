@@ -7,8 +7,28 @@ describe('findBoatRoute', () => {
     expect(findBoatRoute(layers)).toEqual({
       shore: { col: 1, row: 0 },
       mooring: { col: 1, row: 3 },
-      landing: { col: 1, row: 4 }
+      landing: { col: 1, row: 4 },
+      heading: 1
     });
+  });
+
+  it('also goes up the map, from a dock leading up off the shore', () => {
+    const layers = buildWorldLayers(['WWW', 'WWW', 'WdW', 'WdW', 'sss']);
+    expect(findBoatRoute(layers)).toEqual({
+      shore: { col: 1, row: 4 },
+      mooring: { col: 1, row: 1 },
+      landing: { col: 1, row: 0 },
+      heading: -1
+    });
+  });
+
+  it('counts the pet as in a boat up the map only right at the end of the dock', () => {
+    const layers = buildWorldLayers(['WWW', 'WWW', 'WdW', 'WdW', 'sss']);
+    const route = findBoatRoute(layers);
+    const x = 1.5 * WORLD_TILE_SIZE;
+    const dockEnd = 2 * WORLD_TILE_SIZE;
+    expect(isAtBoat(route, { x, y: dockEnd + 4 })).toBeTrue();
+    expect(isAtBoat(route, { x, y: dockEnd + 12 })).toBeFalse();
   });
 
   it('counts the pet as in the boat only right at the end of the dock', () => {

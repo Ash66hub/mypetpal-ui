@@ -112,6 +112,14 @@ export class ProgressService {
     return this.confirmed({ kind: 'reset-latest', storyId });
   }
 
+  /**
+   * Developer mode: puts the player at any step of any story, finishing the stories before it.
+   * Rejects with a message if that didn't work (the API only allows it in development).
+   */
+  jumpTo(storyId: string, stepId: string): Promise<void> {
+    return this.confirmed({ kind: 'jump', storyId, stepId });
+  }
+
   private confirmed(command: ProgressCommand): Promise<void> {
     if (!this.ready()) return Promise.reject(new Error(TRY_AGAIN));
     return new Promise((resolve, reject) =>
@@ -243,6 +251,11 @@ export class ProgressService {
       case 'reset-latest':
         return this.http.delete<GameProgress>(`${url}/stories/latest`, {
           params: { expected: command.storyId }
+        });
+      case 'jump':
+        return this.http.post<GameProgress>(`${url}/debug/jump`, {
+          storyId: command.storyId,
+          stepId: command.stepId
         });
     }
   }

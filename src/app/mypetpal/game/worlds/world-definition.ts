@@ -32,11 +32,15 @@ export interface WorldDefinition {
   rows: readonly string[];
   /** Where the pet arrives. */
   entry: TilePoint;
+  /** Where the pet arrives from particular worlds instead, by their ids. */
+  arrivals?: Readonly<Record<string, TilePoint>>;
   /** What shows past the edges of the map, e.g. '#1b5e20'. */
   backgroundColor: string;
   npcs: readonly WorldNpc[];
   story?: StoryDefinition;
   /** Makes this world's special features, each time it's entered. */
   createFeatures?(): WorldFeature[];
+  /** The story steps its features reach (WorldContext.advance), like lighting a lighthouse. */
+  featureSteps?: readonly string[];
   exit?: WorldExit;
 }

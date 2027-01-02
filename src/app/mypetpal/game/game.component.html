@@ -8,6 +8,22 @@
       (gameClosed)="handleMinigameClosed($event)">
     </app-avoid-the-junk>
   }
+  @if (activeMinigame === 'crab-race') {
+    <app-crab-race
+      [musicEnabled]="isMusicEnabled()"
+      [musicVolume]="getMusicVolume()"
+      [targetScore]="story.challenge()?.targetScore ?? null"
+      (gameClosed)="handleMinigameClosed($event)">
+    </app-crab-race>
+  }
+  @if (activeMinigame === 'sandcastle-stack') {
+    <app-sandcastle-stack
+      [musicEnabled]="isMusicEnabled()"
+      [musicVolume]="getMusicVolume()"
+      [targetScore]="story.challenge()?.targetScore ?? null"
+      (gameClosed)="handleMinigameClosed($event)">
+    </app-sandcastle-stack>
+  }
 
   @if (!isGameLoading && !isVisiting && !isHomeViewMode) {
 
@@ -50,8 +66,12 @@
     (returnHome)="returnHome()"
     [bag]="bag()"
     [recipes]="recipes()"
+    [unlockedMinigames]="unlockedMinigames()"
     [making]="story.making()"
     (make)="story.make($event)"
+    [held]="story.held()"
+    (use)="story.use($event)"
+    (putAway)="story.putAway()"
     (launchMinigame)="handleLaunchMinigame($event)">
   </app-game-side-panels>
 

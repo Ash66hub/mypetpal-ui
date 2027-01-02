@@ -15,7 +15,9 @@ export const NEW_PROGRESS: GameProgress = { stories: {}, bag: {} };
 export type ProgressCommand =
   | { kind: 'advance'; storyId: string; stepId: string }
   | { kind: 'collect'; itemId: ItemId; requestId?: string }
-  | { kind: 'reset-latest'; storyId: string };
+  | { kind: 'reset-latest'; storyId: string }
+  /** Developer mode: straight to any step. Only the API knows what that does to the bag. */
+  | { kind: 'jump'; storyId: string; stepId: string };
 
 export function quantityOf(progress: GameProgress, itemId: ItemId): number {
   return progress.bag[itemId] ?? 0;
@@ -69,7 +71,9 @@ export function applyCommand(
   }
 
   // Only the API knows what's left in the bag after a reset.
-  if (command.kind === 'reset-latest') return progress;
+  if (command.kind === 'reset-latest' || command.kind === 'jump') {
+    return progress;
+  }
 
   const story = stories.find(({ id }) => id === command.storyId);
   if (!story) return progress;

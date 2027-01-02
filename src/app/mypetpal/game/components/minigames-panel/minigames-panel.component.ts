@@ -11,6 +11,8 @@ import { SharedModule } from '../../../../shared/shared.module';
 })
 export class MinigamesPanelComponent {
   @Input() isVisiting = false;
+  /** The games to show: the starters, and those beaten in a story. */
+  @Input() unlocked: readonly string[] = ['avoid-the-junk'];
   @Output() launchMinigame = new EventEmitter<string>();
 
   @Input() isCollapsed = true;

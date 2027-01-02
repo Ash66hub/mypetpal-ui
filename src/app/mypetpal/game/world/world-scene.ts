@@ -1,7 +1,9 @@
 import * as Phaser from 'phaser';
+import { ITEMS, ItemId } from '../items/item-catalog';
 import {
+  OVERHEAD_TILES,
   SOLID_TILES,
-  TREE_COLLIDER,
+  trunkCollider,
   FENCE_E,
   FENCE_N,
   FENCE_W,
@@ -19,9 +21,11 @@ import {
 import {
   WORLD_BEAT_MARKER_KEY,
   WORLD_LEAF_KEY,
+  WORLD_SHOVEL_KEY,
   WORLD_TILESET_KEY,
   applyHouseExterior,
   ensureBeatMarkerTexture,
+  ensureShovelTexture,
   ensureGrassEffects,
   ensureWorldTileset,
   setTallGrassLean
@@ -62,6 +66,12 @@ export const WORLD_EVENTS = {
   TileEntered: 'world-tile-entered',
   /** One of the world's features has taken the pet out of it. */
   ExitReached: 'world-exit-reached',
+  /** One of the world's features is taking the pet to another world; payload is { worldId }. */
+  TravelRequested: 'world-travel-requested',
+  /** One of the world's features has something to tell the player; payload is { message, icon }. */
+  ToastRequested: 'world-toast-requested',
+  /** One of the world's features has moved the story on; payload is { stepId }. */
+  StepReached: 'world-step-reached',
   /** The world has faded in, on arriving or coming back from the exit, and the player is in control. */
   Ready: 'world-ready'
 } as const;
@@ -86,6 +96,10 @@ interface PlacedNpc {
   turnBack: Phaser.Time.TimerEvent | null;
   /** The "Zzz" over someone who naps, showing while they're asleep. */
   sleepCloud: Phaser.GameObjects.Image | null;
+  shadow: Phaser.GameObjects.Ellipse | null;
+  blocker: Phaser.GameObjects.Zone;
+  /** Kept out of sight by a feature, e.g. until they jump out on the pet. */
+  hidden: boolean;
 }
 
 export interface WorldMovedEvent {
@@ -147,7 +161,8 @@ const CAMERA_LERP = 0.08;
 const NO_STORY: StoryView = {
   beatNpcId: null,
   isBeatMarked: false,
-  hasReached: () => false
+  hasReached: () => false,
+  isReady: false
 };
 
 /** Pet walking speed outside, in world px per second (matched to the in-house step pace). */
@@ -258,7 +273,8 @@ export function canSpawnAt(
     for (let col = first.col; col <= last.col; col++) {
       const obstacle = layers.obstacles[row][col];
       if (SOLID_TILES.includes(obstacle)) return false;
-      if (obstacle === WorldTile.Tree) {
+      const trunk = trunkCollider(obstacle);
+      if (trunk) {
         const tileX = col * WORLD_TILE_SIZE;
         const tileY = row * WORLD_TILE_SIZE;
         if (
@@ -267,10 +283,10 @@ export function canSpawnAt(
             top,
             right,
             bottom,
-            tileX + TREE_COLLIDER.x,
-            tileY + TREE_COLLIDER.y,
-            tileX + TREE_COLLIDER.x + TREE_COLLIDER.width,
-            tileY + TREE_COLLIDER.y + TREE_COLLIDER.height
+            tileX + trunk.x,
+            tileY + trunk.y,
+            tileX + trunk.x + trunk.width,
+            tileY + trunk.y + trunk.height
           )
         ) {
           return false;
@@ -353,6 +369,10 @@ export class WorldScene extends Phaser.Scene {
   private layers!: WorldLayers;
   private pet: Phaser.Physics.Arcade.Sprite | null = null;
   private shadow: Phaser.GameObjects.Ellipse | null = null;
+  /** What the pet is holding, like the shovel, drawn in its paws. */
+  private held: Phaser.GameObjects.Image | null = null;
+  /** The ground it digs, if it's something that digs. */
+  private heldDigs: number | null = null;
   private cursors: Phaser.Types.Input.Keyboard.CursorKeys | null = null;
   private joystick: { direction: string | null; intensity: number } = {
     direction: null,
@@ -382,6 +402,8 @@ export class WorldScene extends Phaser.Scene {
   /** Chat bubbles above the pet (drawn by ChatService.renderChatBubble). */
   readonly chatBubbles: Phaser.GameObjects.Container[] = [];
   private npcs: PlacedNpc[] = [];
+  /** What the pet bumps into, which features can change (see WorldContext.setObstacle). */
+  private collisionLayer: Phaser.Tilemaps.TilemapLayer | null = null;
   private story: StoryView = NO_STORY;
   private features: WorldFeature[] = [];
   private lastTile: TilePoint | null = null;
@@ -424,6 +446,8 @@ export class WorldScene extends Phaser.Scene {
     this.pinchStartZoom = data.zoom;
     this.chatBubbles.length = 0;
     this.npcs = [];
+    this.collisionLayer = null;
+    this.held = null;
     this.story = data.story ?? NO_STORY;
     this.features = [];
     this.lastTile = null;
@@ -471,14 +495,18 @@ export class WorldScene extends Phaser.Scene {
     this.createBakedLayer(
       LAYER_KEYS.obstacles,
       this.layers.obstacles.map(row =>
-        row.map(index => (index === WorldTile.Tree ? -1 : index))
+        row.map(index =>
+          trunkCollider(index) || OVERHEAD_TILES.includes(index) ? -1 : index
+        )
       )
     ).setDepth(1);
-    // Trees are separate images sorted by their base against the pet, so the pet can walk right up
-    // to them from the sides and slip behind the canopy from above.
+    // Trees and palms are separate images sorted by their base against the pet, so the pet can walk
+    // right up to them from the sides and slip behind the canopy from above.
     this.createTrees();
+    this.createOverheadTiles();
     const obstacles = this.createCollisionLayer(this.layers.obstacles);
     obstacles.setCollision([...SOLID_TILES]);
+    this.collisionLayer = obstacles;
 
     const spawn = this.resolveSpawn(this.options.spawn);
     const pet = this.physics.add
@@ -560,6 +588,8 @@ export class WorldScene extends Phaser.Scene {
     const pet = this.pet;
     this.updateBreeze(time);
     if (pet) this.updateChatBubbles(pet, this.chatBubbles);
+    // Whatever the pet holds stays in its paws, even while something else moves it (like the tide)
+    if (pet) this.updateHeld(pet);
     for (const npc of this.npcs)
       this.updateChatBubbles(npc.sprite, npc.bubbles);
     this.updateSleepClouds();
@@ -625,7 +655,9 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private updateBeatMarker(): void {
-    const npc = this.npcs.find(({ def }) => def.id === this.story.beatNpcId);
+    const npc = this.visibleNpcs().find(
+      ({ def }) => def.id === this.story.beatNpcId
+    );
     this.beatMarker?.setVisible(
       !!npc && this.story.isBeatMarked && !this.isTalking
     );
@@ -694,8 +726,40 @@ export class WorldScene extends Phaser.Scene {
       animatePet: animation => this.playAnimation(animation),
       beginCutscene: (lookAheadY = 0) => this.beginCutscene(pet, lookAheadY),
       endCutscene: petTile => this.endCutscene(pet, petTile),
-      reachExit: () => this.events.emit(WORLD_EVENTS.ExitReached)
+      reachExit: () => this.events.emit(WORLD_EVENTS.ExitReached),
+      travelTo: worldId =>
+        this.events.emit(WORLD_EVENTS.TravelRequested, { worldId }),
+      npc: id => {
+        const npc = this.npcs.find(({ def }) => def.id === id);
+        if (!npc) return null;
+        return {
+          sprite: npc.sprite,
+          feet: npc.feet,
+          setHidden: hidden => this.setNpcHidden(npc, hidden)
+        };
+      },
+      toast: (message, icon) =>
+        this.events.emit(WORLD_EVENTS.ToastRequested, { message, icon }),
+      advance: stepId => this.events.emit(WORLD_EVENTS.StepReached, { stepId }),
+      setObstacle: (tile, obstacle) => this.setObstacle(tile, obstacle),
+      isInCutscene: () => this.inCutscene,
+      talkTo: npcId => {
+        const npc = this.npcs.find(({ def }) => def.id === npcId);
+        if (!npc || npc.hidden) return;
+        this.talkTarget = npc;
+        this.requestTalk();
+      }
     };
+  }
+
+  private setObstacle({ col, row }: TilePoint, obstacle: number): void {
+    if (this.layers.obstacles[row]?.[col] === undefined) return;
+    this.layers.obstacles[row][col] = obstacle;
+    const layer = this.collisionLayer;
+    if (!layer) return;
+    // Put tiles pick up the layer's collision from its index
+    if (obstacle < 0) layer.removeTileAt(col, row);
+    else layer.putTileAt(obstacle, col, row);
   }
 
   private beginCutscene(
@@ -809,7 +873,7 @@ export class WorldScene extends Phaser.Scene {
   private updateTalkTarget(): void {
     const pet = this.pet;
     if (!pet) return;
-    const target = npcToTalkTo(this.npcs, {
+    const target = npcToTalkTo(this.visibleNpcs(), {
       x: pet.x,
       y: pet.y + PET_FOOT_OFFSET
     });
@@ -848,7 +912,66 @@ export class WorldScene extends Phaser.Scene {
       tile,
       ground: this.layers.ground[tile.row]?.[tile.col] ?? -1
     };
+    // Only where it can dig; walking off that ground puts it away, and that's no dig
+    if (this.held && event.ground === this.heldDigs) {
+      this.digAt(pet.x, pet.y + PET_FOOT_OFFSET);
+    }
     this.events.emit(WORLD_EVENTS.TileEntered, event);
+  }
+
+  private updateHeld(pet: Phaser.Physics.Arcade.Sprite): void {
+    this.held
+      ?.setPosition(pet.x + 8, pet.y + 3)
+      .setDepth(pet.depth + 0.00001);
+  }
+
+  /** Shows the pet holding something, like the shovel, or nothing. */
+  setHeldItem(itemId: ItemId | null): void {
+    this.held?.destroy();
+    this.held = null;
+    this.heldDigs = null;
+    const pet = this.pet;
+    if (itemId !== 'shovel' || !pet) return;
+    this.heldDigs = ITEMS[itemId].use?.ground ?? null;
+    ensureShovelTexture(this);
+    this.held = this.add
+      .image(pet.x + 8, pet.y + 3, WORLD_SHOVEL_KEY)
+      .setScale(0.75)
+      .setAngle(20);
+    this.tweens.add({
+      targets: this.held,
+      angle: 35,
+      duration: 220,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    });
+  }
+
+  /** The kind of ground the pet's feet are on, as a WorldTile. */
+  getPetGround(): number | null {
+    const pet = this.pet;
+    if (!pet) return null;
+    const { col, row } = tileAt(pet.x, pet.y + PET_FOOT_OFFSET);
+    return this.layers.ground[row]?.[col] ?? null;
+  }
+
+  /** A little spray of wet sand where the pet digs. */
+  private digAt(x: number, y: number): void {
+    for (let i = 0; i < 6; i++) {
+      const clod = this.add
+        .rectangle(x, y, 2, 2, i % 2 ? 0xb8965a : 0xcfae6c)
+        .setDepth(characterDepth(y) + 0.00002);
+      this.tweens.add({
+        targets: clod,
+        x: x + Phaser.Math.Between(-10, 10),
+        y: y - Phaser.Math.Between(4, 12),
+        alpha: 0,
+        duration: 420,
+        ease: 'Quad.easeOut',
+        onComplete: () => clod.destroy()
+      });
+    }
   }
 
   private stopPet(): void {
@@ -995,11 +1118,22 @@ export class WorldScene extends Phaser.Scene {
         .sprite(feet.x, feet.y - PET_FOOT_OFFSET, key)
         .setScale(NPC_SCALE)
         .setDepth(characterDepth(feet.y));
+      let shadow: Phaser.GameObjects.Ellipse | null = null;
       if (this.layers.ground[def.tile.row][def.tile.col] === WorldTile.TallGrass) {
         this.coverWithGrass(feet);
       } else {
-        this.add.ellipse(feet.x, feet.y, 14, 5, 0x000000, 0.18).setDepth(2);
+        shadow = this.add
+          .ellipse(feet.x, feet.y, 14, 5, 0x000000, 0.18)
+          .setDepth(2);
       }
+      const blocker = this.add.zone(
+        feet.x,
+        feet.y + NPC_BLOCKER_OFFSET_Y,
+        NPC_BLOCKER_WIDTH,
+        NPC_BLOCKER_HEIGHT
+      );
+      this.physics.add.existing(blocker, true);
+      blockers.push(blocker);
       const npc: PlacedNpc = {
         def,
         sprite,
@@ -1009,21 +1143,33 @@ export class WorldScene extends Phaser.Scene {
         lastGreetAt: -Infinity,
         greetingCount: 0,
         turnBack: null,
-        sleepCloud: def.naps ? createSleepCloud(this) : null
+        sleepCloud: def.naps ? createSleepCloud(this) : null,
+        shadow,
+        blocker,
+        hidden: false
       };
       this.faceNpc(npc, def.facing);
       this.npcs.push(npc);
-
-      const blocker = this.add.zone(
-        feet.x,
-        feet.y + NPC_BLOCKER_OFFSET_Y,
-        NPC_BLOCKER_WIDTH,
-        NPC_BLOCKER_HEIGHT
-      );
-      this.physics.add.existing(blocker, true);
-      blockers.push(blocker);
     }
     return blockers;
+  }
+
+  private visibleNpcs(): PlacedNpc[] {
+    return this.npcs.filter(npc => !npc.hidden);
+  }
+
+  /** Hides a character, or puts them back on their tile. */
+  private setNpcHidden(npc: PlacedNpc, hidden: boolean): void {
+    npc.hidden = hidden;
+    npc.sprite
+      .setPosition(npc.feet.x, npc.feet.y - PET_FOOT_OFFSET)
+      .setVisible(!hidden);
+    npc.shadow?.setVisible(!hidden);
+    npc.sleepCloud?.setVisible(!hidden && !!npc.def.naps);
+    (npc.blocker.body as Phaser.Physics.Arcade.StaticBody).enable = !hidden;
+    for (const bubble of npc.bubbles) bubble.setVisible(false);
+    if (hidden && this.talkTarget === npc) this.talkTarget = null;
+    this.updateBeatMarker();
   }
 
   /** Hides the legs of a character standing in tall grass, the same way as the pet's. */
@@ -1054,7 +1200,7 @@ export class WorldScene extends Phaser.Scene {
     const pet = this.pet;
     if (!pet) return;
     const petFeet = { x: pet.x, y: pet.y + PET_FOOT_OFFSET };
-    for (const npc of this.npcs) {
+    for (const npc of this.visibleNpcs()) {
       const noticed = noticesPet(npc.feet, npc.def.facing, petFeet);
       if (!noticed) npc.sleepCloud?.setVisible(true);
       // Someone with something to tell the pet doesn't do small talk.
@@ -1114,14 +1260,15 @@ export class WorldScene extends Phaser.Scene {
   private createTrees(): void {
     this.layers.obstacles.forEach((row, rowIndex) =>
       row.forEach((index, col) => {
-        if (index !== WorldTile.Tree) return;
-        const baseY = rowIndex * WORLD_TILE_SIZE + TREE_COLLIDER.y + TREE_COLLIDER.height;
+        const trunk = trunkCollider(index);
+        if (!trunk) return;
+        const baseY = rowIndex * WORLD_TILE_SIZE + trunk.y + trunk.height;
         this.add
           .image(
             col * WORLD_TILE_SIZE,
             rowIndex * WORLD_TILE_SIZE,
             WORLD_TILESET_KEY,
-            WorldTile.Tree
+            index
           )
           .setOrigin(0)
           .setDepth(characterDepth(baseY));
@@ -1129,17 +1276,43 @@ export class WorldScene extends Phaser.Scene {
     );
   }
 
-  /** Invisible static boxes at each tree's trunk (see TREE_COLLIDER). */
+  /**
+   * The tops of tall things (see OVERHEAD_TILES), each sorted against the pet by the bottom of the
+   * tile they stand on: drawn over the pet when it's behind, and under it when it's in front.
+   */
+  private createOverheadTiles(): void {
+    const { obstacles } = this.layers;
+    obstacles.forEach((row, rowIndex) =>
+      row.forEach((index, col) => {
+        if (!OVERHEAD_TILES.includes(index)) return;
+        let base = rowIndex;
+        while (OVERHEAD_TILES.includes(obstacles[base + 1]?.[col])) base++;
+        const baseY = (base + 2) * WORLD_TILE_SIZE;
+        this.add
+          .image(
+            col * WORLD_TILE_SIZE,
+            rowIndex * WORLD_TILE_SIZE,
+            WORLD_TILESET_KEY,
+            index
+          )
+          .setOrigin(0)
+          .setDepth(characterDepth(baseY));
+      })
+    );
+  }
+
+  /** Invisible static boxes at each tree's and palm's trunk (see trunkCollider). */
   private createTreeColliders(): Phaser.GameObjects.Zone[] {
     const zones: Phaser.GameObjects.Zone[] = [];
     this.layers.obstacles.forEach((row, rowIndex) =>
       row.forEach((index, col) => {
-        if (index !== WorldTile.Tree) return;
+        const trunk = trunkCollider(index);
+        if (!trunk) return;
         const zone = this.add.zone(
-          col * WORLD_TILE_SIZE + TREE_COLLIDER.x + TREE_COLLIDER.width / 2,
-          rowIndex * WORLD_TILE_SIZE + TREE_COLLIDER.y + TREE_COLLIDER.height / 2,
-          TREE_COLLIDER.width,
-          TREE_COLLIDER.height
+          col * WORLD_TILE_SIZE + trunk.x + trunk.width / 2,
+          rowIndex * WORLD_TILE_SIZE + trunk.y + trunk.height / 2,
+          trunk.width,
+          trunk.height
         );
         this.physics.add.existing(zone, true);
         zones.push(zone);

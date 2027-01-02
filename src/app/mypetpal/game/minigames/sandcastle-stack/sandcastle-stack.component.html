@@ -1,0 +1,27 @@
+<div class="minigame-wrapper">
+  <div class="header">
+    <div class="title">
+      <span class="icon">🏰</span>
+      <h2>Sandcastle Stack</h2>
+    </div>
+    <div class="actions">
+      <button
+        class="mute-btn"
+        (click)="toggleMute()"
+        [title]="isMuted ? 'Unmute' : 'Mute'">
+        {{ isMuted ? '🔇' : '🔊' }}
+      </button>
+      <button class="close-btn" (click)="close()">×</button>
+    </div>
+  </div>
+
+  <div id="sandcastle-stack-container" class="game-container"></div>
+
+  <div class="footer">
+    @if (targetScore) {
+      <p>Get {{ targetScore }} points before it falls!</p>
+    } @else {
+      <p>How high can you build it?</p>
+    }
+  </div>
+</div>

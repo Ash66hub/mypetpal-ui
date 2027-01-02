@@ -5,6 +5,8 @@ import { WorldTile } from '../world/world-map';
 import { StoryDirector } from './story-director';
 import { availableRecipes } from './story-engine';
 import { TEST_STORY, TEST_WORLD } from './story-test-data';
+import { BEACH } from '../worlds/beach/beach-world';
+import { LOW_TIDE_MS } from '../world/tide';
 
 describe('StoryDirector', () => {
   let log: string[];
@@ -12,6 +14,8 @@ describe('StoryDirector', () => {
   let ready: ReturnType<typeof signal<boolean>>;
   let advanceConfirmed: jasmine.Spy;
   let director: StoryDirector;
+  /** What the pet is standing on. */
+  let ground: number | null;
 
   const step = () => progress().stories['test'];
   const startAt = (stepId: string, bag: GameProgress['bag'] = {}) =>
@@ -19,6 +23,7 @@ describe('StoryDirector', () => {
 
   beforeEach(() => {
     log = [];
+    ground = WorldTile.Sand;
     progress = signal<GameProgress>({ stories: {}, bag: {} });
     ready = signal(true);
     const run = (command: Parameters<typeof applyCommand>[1]) =>
@@ -41,7 +46,9 @@ describe('StoryDirector', () => {
         openMinigame: minigame => {
           director.cancel();
           log.push(`open ${minigame}`);
-        }
+        },
+        setHeld: itemId => log.push(`held ${itemId}`),
+        petGround: () => ground
       }
     );
     director.enter(TEST_WORLD);
@@ -178,6 +185,15 @@ describe('StoryDirector', () => {
     expect(director.nextWorldId()).toBe('elsewhere');
   });
 
+  it('shows the exit card only the first time, then just goes on through', () => {
+    startAt('Built');
+    expect(director.reachExit()).toBeFalse();
+    director.closeExitCard();
+    expect(director.reachExit()).toBeTrue();
+    expect(director.exitCard()).toBeNull();
+    expect(step()).toBe('Left');
+  });
+
   it('leaves nothing behind when the pet goes to another world', () => {
     director.talk('ann');
     director.enter({ ...TEST_WORLD, id: 'quiet', story: undefined });
@@ -185,5 +201,73 @@ describe('StoryDirector', () => {
     expect(director.view().beatNpcId).toBeNull();
     director.talk('ann');
     expect(director.dialogue()).toBeNull();
+  });
+
+  describe('using the shovel', () => {
+    const useShovel = (now = 0) => director.use('shovel', now);
+
+    beforeEach(() => {
+      progress.set({ stories: { test: 'Start' }, bag: { shovel: 1 } });
+      ground = WorldTile.WetSand;
+    });
+
+    it('only takes it out on the wet sand, at low tide', () => {
+      ground = WorldTile.Sand;
+      useShovel();
+      expect(director.held()).toBeNull();
+      expect(log).toEqual([
+        'Dig in the dark wet sand by the water, when the tide is out.'
+      ]);
+      ground = WorldTile.WetSand;
+      useShovel(LOW_TIDE_MS);
+      expect(director.held()).toBeNull();
+      useShovel(0);
+      expect(director.held()).toBe('shovel');
+      expect(log).toContain('held shovel');
+    });
+
+    it('needs one in the bag', () => {
+      progress.set({ stories: { test: 'Start' }, bag: {} });
+      useShovel();
+      expect(director.held()).toBeNull();
+    });
+
+    it('puts it away on walking off the wet sand', () => {
+      useShovel();
+      director.search({ col: 9, row: 9 }, WorldTile.WetSand, 0);
+      expect(director.held()).toBe('shovel');
+      director.search({ col: 9, row: 10 }, WorldTile.Sand, 0);
+      expect(director.held()).toBeNull();
+      expect(log).toContain('held null');
+    });
+
+    it('puts it away to talk', () => {
+      useShovel();
+      director.talk('ann');
+      expect(director.held()).toBeNull();
+    });
+
+    it('puts it away once it has dug something up', () => {
+      // Before the director makes its ground search, which keeps Math.random
+      spyOn(Math, 'random').and.returnValue(0);
+      director.enter(BEACH);
+      progress.set({
+        stories: { meadow: 'Crossed', beach: 'HasShovel' },
+        bag: { shovel: 1 }
+      });
+      useShovel();
+      director.search({ col: 18, row: 35 }, WorldTile.WetSand, 0);
+      expect(log).toContain('Dug up the Lighthouse Lens! Added to Bag.');
+      expect(director.held()).toBeNull();
+    });
+  });
+
+  it("moves the story on for the world's features, but only to their own steps", () => {
+    director.enter({ ...TEST_WORLD, featureSteps: ['Asked'] });
+    startAt('Start');
+    director.reachStep('Found');
+    expect(step()).toBe('Start');
+    director.reachStep('Asked');
+    expect(step()).toBe('Asked');
   });
 });

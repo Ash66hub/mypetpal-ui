@@ -1,6 +1,7 @@
 import { computed, signal } from '@angular/core';
 import { ProgressService } from '../../../core/progress/progress.service';
-import { ITEMS } from '../items/item-catalog';
+import { ITEMS, ItemId } from '../items/item-catalog';
+import { tideAt } from '../world/tide';
 import { hasReached } from '../progress/game-progress';
 import type { StoryView } from '../world/world-feature';
 import type { TilePoint } from '../world/world-map';
@@ -19,6 +20,10 @@ export interface StoryHost {
   setTalking(talking: boolean): void;
   /** Opens a mini-game. The director hears how it went through finishChallenge. */
   openMinigame(minigame: MinigameId): void;
+  /** Shows the pet holding something from the bag, or nothing. */
+  setHeld(itemId: ItemId | null): void;
+  /** The kind of ground the pet is standing on, as a WorldTile, if it's outside. */
+  petGround(): number | null;
 }
 
 export interface DialogueLine {
@@ -31,7 +36,8 @@ const TALK_TOAST_ICON = '🎒';
 const NOTHING_TO_SHOW: StoryView = {
   beatNpcId: null,
   isBeatMarked: false,
-  hasReached: () => false
+  hasReached: () => false,
+  isReady: false
 };
 
 /**
@@ -47,6 +53,8 @@ export class StoryDirector {
   readonly making = signal<string | null>(null);
   /** The challenge being played, while its mini-game is open. */
   readonly challenge = signal<Challenge | null>(null);
+  /** What the pet has taken out of the bag to use, like a shovel. */
+  readonly held = signal<ItemId | null>(null);
 
   private readonly world = signal<WorldDefinition | null>(null);
   private conversation: Conversation | null = null;
@@ -64,7 +72,8 @@ export class StoryDirector {
       beatNpcId,
       isBeatMarked:
         beatNpcId !== null && !talkTo(story, beatNpcId, progress)?.isUnmarked,
-      hasReached: stepId => hasReached(progress, story, stepId)
+      hasReached: stepId => hasReached(progress, story, stepId),
+      isReady: true
     };
   });
 
@@ -75,6 +84,7 @@ export class StoryDirector {
 
   /** Starts on a world's story, with nothing left on screen from the last one. */
   enter(world: WorldDefinition | null): void {
+    this.putAway();
     this.conversation = null;
     this.dialogue.set(null);
     this.exitCard.set(null);
@@ -86,6 +96,7 @@ export class StoryDirector {
   talk(npcId: string): void {
     const world = this.world();
     if (!world?.story || this.conversation || this.exitCard()) return;
+    this.putAway();
     if (!this.store.isReady()) {
       this.host.showToast(
         'Your story is still loading. Try again in a moment.',
@@ -119,15 +130,52 @@ export class StoryDirector {
 
   /** Drops the conversation or challenge part-way, e.g. to go home; it starts over next time. */
   cancel(): void {
+    this.putAway();
     this.challenge.set(null);
     if (this.conversation) this.endConversation();
   }
 
+  /**
+   * Takes something out of the bag to use, like the shovel. It can only be used on its own kind of
+   * ground (and at its tide), and goes back when the pet walks off it, finds something or talks.
+   */
+  use(itemId: ItemId, now = Date.now()): void {
+    const use = ITEMS[itemId].use;
+    if (!use || (this.store.progress().bag[itemId] ?? 0) < 1) return;
+    const isRightPlace =
+      this.host.petGround() === use.ground &&
+      (!use.tide || tideAt(now) === use.tide);
+    if (!isRightPlace) {
+      this.host.showToast(use.where, ITEMS[itemId].icon);
+      return;
+    }
+    this.held.set(itemId);
+    this.host.setHeld(itemId);
+  }
+
+  /** Puts away whatever the pet is holding. */
+  putAway(): void {
+    if (!this.held()) return;
+    this.held.set(null);
+    this.host.setHeld(null);
+  }
+
   /** The pet walked onto another tile, whose ground is `ground`. */
   search(tile: TilePoint, ground: number, now = Date.now()): void {
+    const held = this.held();
+    if (held && ITEMS[held].use?.ground !== ground) this.putAway();
     if (!this.store.isReady()) return;
-    const found = this.ground?.search(tile, ground, this.store.progress(), now);
+    const using = this.held();
+    const found = this.ground?.search(
+      tile,
+      ground,
+      this.store.progress(),
+      now,
+      using
+    );
     if (!found) return;
+    // Whatever was being used has done its job
+    this.putAway();
     if ('itemId' in found) {
       this.store.collect(found.itemId);
       this.host.showPickup(ITEMS[found.itemId].icon);
@@ -151,12 +199,29 @@ export class StoryDirector {
     }
   }
 
-  /** The pet has reached the world's exit. */
-  reachExit(): void {
-    const exit = this.world()?.exit;
-    if (!exit) return;
+  /**
+   * The pet has reached the world's exit. The first time, it gets the exit's card. After that, if
+   * the exit leads somewhere, it just goes there: true if so.
+   */
+  reachExit(): boolean {
+    const world = this.world();
+    const exit = world?.exit;
+    if (!exit) return false;
+    const story = world.story;
+    const isAgain =
+      !!exit.reaches &&
+      !!story &&
+      this.store.isReady() &&
+      hasReached(this.store.progress(), story, exit.reaches);
+    if (isAgain && exit.leadsTo) return true;
     if (exit.reaches) this.advance(exit.reaches);
     this.exitCard.set(exit.card);
+    return false;
+  }
+
+  /** One of the world's features has moved the story on (see WorldContext.advance). */
+  reachStep(stepId: string): void {
+    if (this.world()?.featureSteps?.includes(stepId)) this.advance(stepId);
   }
 
   /** The world on the other side of the exit, if there is one. */

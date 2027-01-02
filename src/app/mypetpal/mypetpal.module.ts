@@ -20,6 +20,8 @@ import { GameTutorialOverlayComponent } from './game/components/game-tutorial-ov
 import { GameChatControlsComponent } from './game/components/game-chat-controls/game-chat-controls.component';
 import { GameSidePanelsComponent } from './game/components/game-side-panels/game-side-panels.component';
 import { AvoidTheJunkComponent } from './game/minigames/avoid-the-junk/avoid-the-junk.component';
+import { CrabRaceComponent } from './game/minigames/crab-race/crab-race.component';
+import { SandcastleStackComponent } from './game/minigames/sandcastle-stack/sandcastle-stack.component';
 
 
 import { RoomPickerComponent } from './feature/pet/room-picker/room-picker.component';
@@ -47,6 +49,8 @@ import { RoomPickerComponent } from './feature/pet/room-picker/room-picker.compo
     GameChatControlsComponent,
     GameSidePanelsComponent,
     AvoidTheJunkComponent,
+    CrabRaceComponent,
+    SandcastleStackComponent,
     RoomPickerComponent
 
   ],

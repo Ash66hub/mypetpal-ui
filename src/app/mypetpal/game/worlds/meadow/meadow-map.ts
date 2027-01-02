@@ -1,6 +1,6 @@
 /**
- * The meadow around the pet's house, with the river along its south side. See WORLD_LEGEND for what
- * each character means.
+ * The meadow around the pet's house, with the river along its south side and the beach's dock and
+ * grassy bank on the far side. See WORLD_LEGEND for what each character means.
  */
 export const MEADOW_ROWS: readonly string[] = [
   'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
@@ -41,11 +41,11 @@ export const MEADOW_ROWS: readonly string[] = [
   'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW',
   'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW',
   'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW',
-  'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW',
-  'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW',
-  'PsssssPssssssssssPssssssssPsssssssssPssssssP',
-  'PssPssssssssPssssssssPssssssssssssPssssPsssP',
-  'PsssssssPssssssssssssssssPssssssssssssssPssP',
+  'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWdWWWWWWWWWWWW',
+  'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWdWWWWWWWWWWWW',
+  'T.....T..........T........T.........T......T',
+  'T..T........T........T............T....T...T',
+  'PgggggggPggggggggggggggggPggggggggggggggPggP',
   'PssssPsssssssssPsssssssssssssssPsssssPsssssP',
   'PsPsssssssPsssssssssPsssssPssssssssPsssssPsP',
   'PssssssPsssssssPssssssPsssssssPsssssssPssssP',

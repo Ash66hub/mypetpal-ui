@@ -61,7 +61,25 @@ const C = {
   sandDark: '#dcbf78',
   sandLight: '#fae9bb',
   sandWet: '#cfae6c',
-  coconut: '#6d4526'
+  sandWetDark: '#b8965a',
+  coconut: '#6d4526',
+  rock: '#8a8f98',
+  rockDark: '#5f646d',
+  rockLight: '#b3b8c0',
+  pool: '#4fa8c9',
+  poolDeep: '#3b8db0',
+  weed: '#4e8a3a',
+  duneGrass: '#9cb54a',
+  duneGrassDark: '#6f8a2e',
+  tower: '#f4f1ea',
+  towerShade: '#d6d0c4',
+  stripe: '#c0392b',
+  stripeDark: '#8e2a1f',
+  lamp: '#5c5c5c',
+  glass: '#a9d8ec',
+  sea: '#2a9db5',
+  seaDark: '#1f84a0',
+  seaLight: '#5cc4d6'
 } as const;
 
 /** A single blade of grass kicked up while walking through tall grass. */
@@ -127,7 +145,6 @@ const DEFAULT_HOUSE_EXTERIOR: HouseExteriorPalette = {
 };
 
 export const HOUSE_EXTERIORS: Readonly<Record<string, HouseExteriorPalette>> = {
-  // Mint / sage walls with white curtains & warm wood floor
   room1: {
     roof: '#c0392b',
     roofDark: '#8e2a1f',
@@ -137,7 +154,6 @@ export const HOUSE_EXTERIORS: Readonly<Record<string, HouseExteriorPalette>> = {
     door: '#7a4a26',
     doorDark: '#4f2e16'
   },
-  // Warm terracotta walls & clay tile floor
   room2: {
     roof: '#7f3b26',
     roofDark: '#582516',
@@ -147,7 +163,6 @@ export const HOUSE_EXTERIORS: Readonly<Record<string, HouseExteriorPalette>> = {
     door: '#5c3520',
     doorDark: '#3a1f11'
   },
-  // Deep navy walls with mustard-gold curtains & dark wood floor
   room3: {
     roof: '#384252',
     roofDark: '#222933',
@@ -300,7 +315,7 @@ function drawTile(
       break;
 
     case WorldTile.Water:
-      drawWater(px);
+      drawWater(px, C.water, C.waterDark, C.waterLight);
       break;
 
     case WorldTile.WaterCalm:
@@ -359,18 +374,155 @@ function drawTile(
       px(6, 5, C.coconut);
       px(9, 5, C.coconut);
       break;
+
+    case WorldTile.WetSand:
+      px(0, 0, C.sandWet, ART_GRID, ART_GRID);
+      speckle(8, [C.sandWetDark, C.sand]);
+      break;
+
+    case WorldTile.TidePool:
+      px(0, 0, C.rockDark, ART_GRID, ART_GRID);
+      px(1, 1, C.pool, 14, 14);
+      px(3, 4, C.poolDeep, 9, 7);
+      px(2, 2, C.waterLight, 3, 1);
+      px(11, 12, C.waterLight, 2, 1);
+      px(12, 3, C.weed, 1, 3);
+      px(4, 12, C.weed, 2, 1);
+      break;
+
+    case WorldTile.Rock:
+      // Transparent at the corners so the sand shows round the boulder.
+      px(1, 13, 'rgba(0,0,0,0.2)', 14, 2);
+      px(2, 3, C.rockDark, 12, 11);
+      px(1, 5, C.rockDark, 14, 7);
+      px(3, 2, C.rockDark, 10, 1);
+      px(3, 3, C.rock, 10, 9);
+      px(2, 5, C.rock, 12, 5);
+      px(4, 3, C.rockLight, 4, 2);
+      px(3, 5, C.rockLight, 2, 1);
+      px(9, 8, C.rockDark, 3, 1);
+      break;
+
+    case WorldTile.Boardwalk:
+      px(0, 0, C.sand, ART_GRID, ART_GRID);
+      for (let x = 0; x < ART_GRID; x += 4) {
+        px(x, 1, C.woodLight, 1, 14);
+        px(x + 1, 1, C.wood, 2, 14);
+        px(x + 3, 1, C.woodDark, 1, 14);
+      }
+      px(0, 15, 'rgba(0,0,0,0.2)', ART_GRID, 1);
+      break;
+
+    case WorldTile.DuneGrass:
+      px(0, 0, C.sand, ART_GRID, ART_GRID);
+      speckle(6, [C.sandDark, C.sandLight]);
+      for (const [x, y] of [
+        [2, 4],
+        [9, 2],
+        [12, 9],
+        [4, 12]
+      ] as const) {
+        px(x, y, C.duneGrassDark, 1, 3);
+        px(x - 1, y + 1, C.duneGrass, 1, 2);
+        px(x + 1, y, C.duneGrass, 1, 3);
+        px(x + 2, y + 1, C.duneGrassDark, 1, 2);
+      }
+      break;
+
+    case WorldTile.Surf:
+      px(0, 0, C.sea, ART_GRID, ART_GRID);
+      // Wet sand, then waves breaking on it.
+      px(0, 0, C.sandWet, ART_GRID, 2);
+      px(0, 2, C.foam, ART_GRID, 1);
+      px(1, 3, C.foam, 5, 1);
+      px(9, 3, C.foam, 4, 1);
+      px(3, 4, C.seaLight, 3, 1);
+      px(11, 5, C.seaLight, 3, 1);
+      px(6, 9, C.seaDark, 4, 1);
+      break;
+
+    case WorldTile.Sea:
+      drawWater(px, C.sea, C.seaDark, C.seaLight);
+      break;
+
+    case WorldTile.SeaCalm:
+      px(0, 0, C.sea, ART_GRID, ART_GRID);
+      break;
+
+    case WorldTile.Sandcastle:
+      // Transparent round the castle, so the sand shows
+      px(1, 14, 'rgba(0,0,0,0.18)', 14, 2);
+      px(2, 8, C.sandDark, 12, 7);
+      px(3, 9, C.sand, 10, 5);
+      // Two towers, with battlements
+      for (const x of [1, 11]) {
+        px(x, 4, C.sandDark, 4, 11);
+        px(x + 1, 5, C.sandLight, 2, 9);
+        px(x, 3, C.sandDark, 1, 1);
+        px(x + 3, 3, C.sandDark, 1, 1);
+      }
+      for (const x of [6, 9]) px(x, 7, C.sandDark, 1, 1);
+      px(7, 11, C.woodDark, 2, 3);
+      // A little flag
+      px(12, 0, C.woodDark, 1, 4);
+      px(13, 0, C.roof, 2, 2);
+      break;
+
+    case WorldTile.GrassShore:
+      grass();
+      // The river laps at the top, over a muddy edge.
+      px(0, 0, C.water, ART_GRID, 2);
+      px(0, 2, C.foam, ART_GRID, 1);
+      px(0, 3, C.bank, ART_GRID, 1);
+      for (const x of [3, 9, 14]) px(x, 4, C.grassDark);
+      break;
+
+    case WorldTile.LighthouseLantern:
+      // Transparent round the lamp room, so the sky (sand) shows behind it.
+      px(7, 0, C.stripeDark, 2, 1);
+      px(5, 1, C.stripe, 6, 2);
+      px(4, 3, C.stripeDark, 8, 1);
+      px(5, 4, C.lamp, 6, 6);
+      px(6, 5, C.glass, 4, 4);
+      px(6, 5, C.flowerWhite, 1, 2);
+      px(3, 10, C.lamp, 10, 2);
+      px(4, 12, C.tower, 8, 4);
+      px(10, 12, C.towerShade, 2, 4);
+      break;
+
+    case WorldTile.LighthouseTower:
+      px(4, 0, C.tower, 8, ART_GRID);
+      px(10, 0, C.towerShade, 2, ART_GRID);
+      px(4, 4, C.stripe, 8, 4);
+      px(10, 4, C.stripeDark, 2, 4);
+      px(4, 12, C.stripe, 8, 4);
+      px(10, 12, C.stripeDark, 2, 4);
+      px(7, 9, C.woodDark, 2, 2);
+      px(7, 9, C.window, 1, 1);
+      break;
+
+    case WorldTile.LighthouseDoor:
+      px(2, 14, 'rgba(0,0,0,0.2)', 12, 2);
+      px(3, 0, C.tower, 10, 15);
+      px(11, 0, C.towerShade, 2, 15);
+      px(3, 0, C.stripe, 10, 3);
+      px(11, 0, C.stripeDark, 2, 3);
+      px(6, 7, C.doorDark, 4, 8);
+      px(7, 8, C.door, 2, 7);
+      px(8, 11, C.knob);
+      break;
   }
 }
 
-/** River water: still, with a few ripples (WorldScene adds the moving glints). */
-function drawWater(px: Paint): void {
-  px(0, 0, C.water, ART_GRID, ART_GRID);
-  px(2, 4, C.waterDark, 5, 1);
-  px(10, 7, C.waterDark, 4, 1);
-  px(4, 11, C.waterDark, 4, 1);
-  px(12, 14, C.waterDark, 3, 1);
-  px(3, 3, C.waterLight, 3, 1);
-  px(11, 6, C.waterLight, 2, 1);
+/** Still water with a few ripples, in river or sea colours (WorldScene adds the moving glints). */
+function drawWater(px: Paint, base: string, dark: string, light: string): void {
+  px(0, 0, base, ART_GRID, ART_GRID);
+  px(2, 4, dark, 5, 1);
+  px(10, 7, dark, 4, 1);
+  px(4, 11, dark, 4, 1);
+  px(12, 14, dark, 3, 1);
+  px(3, 3, light, 3, 1);
+  px(11, 6, light, 2, 1);
 }
 
 /** A fence piece whose rails run only towards the neighbouring fence tiles in `mask`. */
@@ -621,6 +773,36 @@ export function ensureBoatTexture(scene: Phaser.Scene): void {
   px(middle - 4, 11, boatDark, 8, 1);
   px(middle - 2, 5, boatDark, 1, 4);
   px(middle + 1, 5, boatDark, 1, 4);
+  texture.refresh();
+}
+
+/** A little spade for digging: a wooden handle with a grip, and a metal blade. */
+export const WORLD_SHOVEL_KEY = 'world-shovel';
+
+export function ensureShovelTexture(scene: Phaser.Scene): void {
+  if (scene.textures.exists(WORLD_SHOVEL_KEY)) return;
+  const texture = scene.textures.createCanvas(
+    WORLD_SHOVEL_KEY,
+    6 * ART_PX,
+    14 * ART_PX
+  );
+  if (!texture) return;
+  const ctx = texture.getContext();
+  const px: Paint = (x, y, color, w = 1, h = 1) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x * ART_PX, y * ART_PX, w * ART_PX, h * ART_PX);
+  };
+  // The grip, the handle, then the blade
+  px(1, 0, C.woodDark, 4, 1);
+  px(1, 1, C.woodDark, 1, 1);
+  px(4, 1, C.woodDark, 1, 1);
+  px(2, 1, C.woodLight, 2, 7);
+  px(3, 2, C.wood, 1, 6);
+  px(1, 8, '#5f646d', 4, 1);
+  px(0, 9, '#8a8f98', 6, 3);
+  px(1, 12, '#8a8f98', 4, 1);
+  px(2, 13, '#8a8f98', 2, 1);
+  px(1, 9, '#b3b8c0', 1, 3);
   texture.refresh();
 }
 

@@ -37,7 +37,29 @@ export enum WorldTile {
   SandShore = 31,
   Palm = 32,
   /** Water without ripples, mixed in so the river doesn't look stamped. */
-  WaterCalm = 33
+  WaterCalm = 33,
+  /** Sand the sea has just left: the tide line, and the sand bar out to the lighthouse. */
+  WetSand = 34,
+  /** A shallow pool among the rocks. */
+  TidePool = 35,
+  Rock = 36,
+  /** Planks laid over the sand. */
+  Boardwalk = 37,
+  /** Sand with tufts of beach grass, in the dunes. */
+  DuneGrass = 38,
+  /** The sea's edge, where waves break on the sand above it. */
+  Surf = 39,
+  /** The lighthouse, top to bottom: the lantern, the tower and the base with its door. */
+  LighthouseLantern = 40,
+  LighthouseTower = 41,
+  LighthouseDoor = 42,
+  /** Grass on the far side of a river, with the river lapping at its top edge. */
+  GrassShore = 43,
+  /** The sea, which is greener than the river, and its version without ripples. */
+  Sea = 44,
+  SeaCalm = 45,
+  /** Marina's pride and joy. */
+  Sandcastle = 46
 }
 
 /** Plain grass looks; buildWorldLayers picks one per tile. */
@@ -62,12 +84,24 @@ export function isFenceTile(index: number): boolean {
   return index >= WorldTile.Fence && index < WorldTile.Fence + 16;
 }
 
-export const WORLD_TILE_COUNT = WorldTile.WaterCalm + 1;
+export const WORLD_TILE_COUNT = WorldTile.Sandcastle + 1;
 
 export const WATER_TILES: readonly number[] = [
   WorldTile.Water,
   WorldTile.WaterCalm,
-  WorldTile.WaterBank
+  WorldTile.WaterBank,
+  WorldTile.Surf,
+  WorldTile.Sea,
+  WorldTile.SeaCalm
+];
+
+/**
+ * The upper parts of tall things, like the lighthouse's tower. They don't block the pet, which can
+ * walk behind them, and they're drawn over it there; only the tile at the bottom blocks.
+ */
+export const OVERHEAD_TILES: readonly number[] = [
+  WorldTile.LighthouseLantern,
+  WorldTile.LighthouseTower
 ];
 
 /** Tiles the pet can't walk through. */
@@ -78,6 +112,9 @@ export const BLOCKING_TILES: readonly number[] = [
   WorldTile.Tree,
   ...WATER_TILES,
   WorldTile.Palm,
+  WorldTile.Rock,
+  WorldTile.LighthouseDoor,
+  WorldTile.Sandcastle,
   ...Array.from({ length: 16 }, (_, mask) => fenceTile(mask))
 ];
 
@@ -90,7 +127,9 @@ export const SOLID_TILES: readonly number[] = [
   WorldTile.Wall,
   WorldTile.Door,
   ...WATER_TILES,
-  WorldTile.Palm
+  WorldTile.Rock,
+  WorldTile.LighthouseDoor,
+  WorldTile.Sandcastle
 ];
 
 /**
@@ -99,6 +138,18 @@ export const SOLID_TILES: readonly number[] = [
  * the pet there; see WorldScene's per-tree depth sorting).
  */
 export const TREE_COLLIDER: TileRect = { x: 10, y: 17, width: 12, height: 13 };
+/** A palm's is just the bottom of its trunk. */
+export const PALM_COLLIDER: TileRect = { x: 12, y: 20, width: 8, height: 10 };
+
+/**
+ * Trees and palms only block at their trunks: the pet can walk right up to them, and behind them,
+ * where they're drawn over it (see WorldScene's per-tree depth sorting).
+ */
+export function trunkCollider(index: number): TileRect | null {
+  if (index === WorldTile.Tree) return TREE_COLLIDER;
+  if (index === WorldTile.Palm) return PALM_COLLIDER;
+  return null;
+}
 
 export interface TileRect {
   x: number;
@@ -180,7 +231,17 @@ export const WORLD_LEGEND: Readonly<Record<string, LegendEntry>> = {
   W: { ground: WorldTile.Water, obstacle: WorldTile.Water },
   d: { ground: WorldTile.Dock },
   s: { ground: WorldTile.Sand },
-  P: { ground: WorldTile.Sand, obstacle: WorldTile.Palm }
+  P: { ground: WorldTile.Sand, obstacle: WorldTile.Palm },
+  O: { ground: WorldTile.Water, obstacle: WorldTile.Water },
+  w: { ground: WorldTile.WetSand },
+  p: { ground: WorldTile.TidePool },
+  r: { ground: WorldTile.Sand, obstacle: WorldTile.Rock },
+  b: { ground: WorldTile.Boardwalk },
+  g: { ground: WorldTile.DuneGrass },
+  l: { ground: WorldTile.Sand, obstacle: WorldTile.LighthouseLantern },
+  I: { ground: WorldTile.Sand, obstacle: WorldTile.LighthouseTower },
+  L: { ground: WorldTile.Sand, obstacle: WorldTile.LighthouseDoor },
+  c: { ground: WorldTile.Sand, obstacle: WorldTile.Sandcastle }
 };
 
 export interface TilePoint {
@@ -202,6 +263,8 @@ export function buildWorldLayers(rows: readonly string[]): WorldLayers {
   const width = rows[0]?.length ?? 0;
   const charAt = (col: number, row: number) => rows[row]?.[col];
   const isRiver = (char: string) => char === 'W' || char === 'd';
+  // Piers stand in the sea, so waves don't break against their ends
+  const isSea = (char: string) => char === 'O' || char === 'W' || char === 'd';
   const isFence = (col: number, row: number) => charAt(col, row) === '#';
 
   const ground: number[][] = [];
@@ -229,6 +292,13 @@ export function buildWorldLayers(rows: readonly string[]): WorldLayers {
         const isBank = above !== undefined && !isRiver(above);
         obstacle = isBank ? WorldTile.WaterBank : waterVariant(col, row);
         ground[row][col] = obstacle;
+      } else if (char === 'O') {
+        // The sea: waves break where it meets the land above it.
+        const isSurf = above !== undefined && !isSea(above);
+        obstacle = isSurf ? WorldTile.Surf : seaVariant(col, row);
+        ground[row][col] = obstacle;
+      } else if (entry.ground === WorldTile.Grass && above === 'W') {
+        ground[row][col] = WorldTile.GrassShore;
       } else if (entry.ground === WorldTile.Sand && above === 'W') {
         ground[row][col] = WorldTile.SandShore;
       }
@@ -261,6 +331,13 @@ function waterVariant(col: number, row: number): WorldTile {
   return grassVariant(col, row) === WorldTile.GrassB
     ? WorldTile.Water
     : WorldTile.WaterCalm;
+}
+
+/** The same for the sea. */
+function seaVariant(col: number, row: number): WorldTile {
+  return waterVariant(col, row) === WorldTile.Water
+    ? WorldTile.Sea
+    : WorldTile.SeaCalm;
 }
 
 export function isGrassTile(index: number): boolean {
