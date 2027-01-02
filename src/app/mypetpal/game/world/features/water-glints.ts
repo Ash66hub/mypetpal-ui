@@ -9,7 +9,7 @@ const GLINT_SPREAD = 12;
 
 /** Light moving on a world's water. */
 export class WaterGlints implements WorldFeature {
-  constructor(private readonly count = 60) {}
+  constructor(private readonly count = 85) {}
 
   create({ scene, layers }: WorldContext): void {
     const water: TilePoint[] = layers.obstacles.flatMap((tiles, row) =>
@@ -21,7 +21,7 @@ export class WaterGlints implements WorldFeature {
 
     for (let i = 0; i < this.count; i++) {
       const glint = scene.add
-        .rectangle(0, 0, Phaser.Math.Between(3, 6), 1, GLINT_COLOR)
+        .rectangle(0, 0, Phaser.Math.Between(4, 8), 1.5, GLINT_COLOR)
         .setDepth(GLINT_DEPTH)
         .setAlpha(0);
       const place = () => {
@@ -34,12 +34,12 @@ export class WaterGlints implements WorldFeature {
       place();
       scene.tweens.add({
         targets: glint,
-        alpha: 0.8,
+        alpha: 0.9,
         duration: 900,
         delay: Phaser.Math.Between(0, 3000),
         yoyo: true,
         repeat: -1,
-        repeatDelay: Phaser.Math.Between(300, 1800),
+        repeatDelay: Phaser.Math.Between(250, 1400),
         onRepeat: place
       });
     }
