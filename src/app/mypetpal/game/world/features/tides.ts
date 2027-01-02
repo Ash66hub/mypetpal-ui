@@ -16,7 +16,9 @@ const WATER_COLOR = 0x2a9db5;
 const FOAM_COLOR = 0xd8f1fb;
 /** Over the ground, under rocks and palms (1), so they stick up out of the water. */
 const WATER_DEPTH = 0.6;
-const WATER_ALPHA = 0.85;
+const WATER_ALPHA = 1;
+/** Covers the static wet-sand and foam strip baked into the top 4 art px of WorldTile.Surf (4 * 2px). */
+const SURF_COVER_PX = 8;
 /** A tile is under water, and the pet can't walk on it, once the water covers this much of it. */
 const FLOODED_AT = 0.5;
 /** How long the waves take to carry the pet back to dry land (ms). */
@@ -136,7 +138,8 @@ export class Tides implements WorldFeature {
   /** The sea `level` of the way in (0 to 1): tiles nearest it first, with foam where it's got to. */
   private draw(level: number): void {
     this.level = level;
-    const { water, farthest } = this;
+    const { water, farthest, context } = this;
+    const { obstacles } = context.layers;
     water.clear();
     for (const tile of this.tiles) {
       const { col, row, distance } = tile;
@@ -145,8 +148,14 @@ export class Tides implements WorldFeature {
       if (cover === 0) continue;
       const x = col * WORLD_TILE_SIZE;
       const y = row * WORLD_TILE_SIZE;
+      const aboveSurf = obstacles[row + 1]?.[col] === WorldTile.Surf;
+      const height = aboveSurf
+        ? WORLD_TILE_SIZE + SURF_COVER_PX
+        : WORLD_TILE_SIZE;
+      // Avoid 1px hairlines between adjacent flooded tiles at fractional zoom levels.
+      const pad = 0.5;
       water.fillStyle(WATER_COLOR, WATER_ALPHA * cover);
-      water.fillRect(x, y, WORLD_TILE_SIZE, WORLD_TILE_SIZE);
+      water.fillRect(x - pad, y - pad, WORLD_TILE_SIZE + pad * 2, height + pad * 2);
       if (cover < 1) {
         // The edge of the water, just reaching this tile
         water.fillStyle(FOAM_COLOR, 0.6 * cover);
