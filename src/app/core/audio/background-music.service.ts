@@ -53,6 +53,85 @@ export class BackgroundMusicService {
     this.stopAll();
   }
 
+  /**
+   * Plays a warm ~3.2s cozy arpeggio chime when travelling between stages.
+   * Synthesized via Web Audio API so it works offline on all devices (including iOS Safari).
+   */
+  public playTransitionJingle(): void {
+    if (!this.enabled || this.volume <= 0) {
+      return;
+    }
+
+    const ctx = this.ensureContext(true);
+    if (!ctx) {
+      return;
+    }
+
+    const trigger = () => {
+      const now = ctx.currentTime;
+      const master = ctx.createGain();
+      const targetGain = Math.min(0.32, this.volume * 0.45);
+      master.gain.setValueAtTime(targetGain, now);
+      master.connect(ctx.destination);
+
+      // Gentle sailing chord progression: Cmaj9 arpeggio -> warm resolving high C
+      const notes: readonly [freq: number, start: number, dur: number, vol: number][] = [
+        [261.63, 0.0, 0.9, 0.35],   // C4
+        [329.63, 0.14, 0.9, 0.32],  // E4
+        [392.0, 0.28, 0.9, 0.32],   // G4
+        [493.88, 0.42, 0.9, 0.28],  // B4
+        [587.33, 0.56, 1.0, 0.26],  // D5
+        [349.23, 0.9, 1.1, 0.28],   // F4 (warm lift)
+        [440.0, 1.04, 1.0, 0.26],   // A4
+        [523.25, 1.18, 1.1, 0.3],   // C5
+        [659.25, 1.32, 1.1, 0.26],  // E5
+        [392.0, 1.65, 0.9, 0.26],   // G4
+        [523.25, 1.85, 1.4, 0.38],  // C5
+        [783.99, 2.0, 1.3, 0.25],   // G5
+        [1046.5, 2.15, 1.25, 0.22]  // C6 sparkle
+      ];
+
+      for (const [freq, start, dur, vol] of notes) {
+        const osc = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const overtoneGain = ctx.createGain();
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + start);
+        overtone.type = 'sine';
+        overtone.frequency.setValueAtTime(freq * 2, now + start);
+        overtoneGain.gain.setValueAtTime(0.18, now + start);
+
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.035);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+
+        osc.connect(gain);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(gain);
+        gain.connect(master);
+
+        osc.start(now + start);
+        overtone.start(now + start);
+        osc.stop(now + start + dur + 0.05);
+        overtone.stop(now + start + dur + 0.05);
+      }
+
+      // Soft sparkle shimmer tail
+      window.setTimeout(() => master.disconnect(), 3600);
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => {
+        if (ctx.state === 'running') trigger();
+      });
+      return;
+    }
+
+    trigger();
+  }
+
   private preferAmbientAudioSession(): void {
     const nav = navigator as Navigator & {
       audioSession?: { type: string };
@@ -70,8 +149,8 @@ export class BackgroundMusicService {
     }
   }
 
-  private ensureContext(): AudioContext | null {
-    if (this.webAudioUnsupported) {
+  private ensureContext(forSynthesis = false): AudioContext | null {
+    if (!forSynthesis && this.webAudioUnsupported) {
       return null;
     }
 

@@ -1849,6 +1849,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (!game || !scene || !this.isOutside || this.isWorldTransitioning) return;
     const arrival = world.arrivals?.[this.currentWorld.id];
     this.isWorldTransitioning = true;
+    this.backgroundMusicService.playTransitionJingle();
     scene.freeze();
     scene.fadeOutThen(FLOOR_FADE_MS, () => {
       if (this.game !== game) {
