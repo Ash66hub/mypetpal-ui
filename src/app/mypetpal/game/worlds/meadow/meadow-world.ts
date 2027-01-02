@@ -13,6 +13,7 @@ const DOCK = findTile('d', MEADOW_ROWS);
 /** Stage 1: the meadow around the pet's house. */
 export const MEADOW: WorldDefinition = {
   id: 'meadow',
+  banner: { stage: 'Stage 1', title: 'The Meadow' },
   rows: MEADOW_ROWS,
   entry: { col: FRONT_DOOR.col, row: FRONT_DOOR.row + 1 },
   // Sailing back from the beach, the pet gets out onto the dock

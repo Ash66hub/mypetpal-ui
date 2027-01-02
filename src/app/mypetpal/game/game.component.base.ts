@@ -115,6 +115,8 @@ const WORLD_ZOOM_STEP = 0.5;
 const RETURN_WAIT_MS = 10_000;
 /** How long each toast stays up (ms). */
 const TOAST_MS = 4000;
+/** How long the centered stage entry banner stays up (ms). */
+const STAGE_BANNER_MS = 2800;
 /** Toasts waiting beyond this many drop the oldest, so a burst can't hold them up for long. */
 const MAX_QUEUED_TOASTS = 4;
 
@@ -145,6 +147,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
   public isCameraLockedToPet = true;
   public toastMessage: string | null = null;
   public toastIcon = '⚠️';
+  public stageBanner: { id: number; stage: string; title: string } | null = null;
+  private stageBannerSeq = 0;
+  private stageBannerTimeout: ReturnType<typeof setTimeout> | null = null;
   private decorLoadSub?: Subscription;
   private isPlacementSaveQueued = false;
   private toastTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -512,6 +517,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (this.toastTimeout) clearTimeout(this.toastTimeout);
     this.toastTimeout = null;
     this.toastQueue.length = 0;
+    this.clearStageBanner();
     // Up to date, rather than where the pet was when it last stopped
     if (this.isOutside) this.saveUserSettings();
     this.unsubscribeLayoutSaver?.();
@@ -1810,7 +1816,30 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     };
     this.game.scene.start(WORLD_SCENE_KEY, data);
     this.isWorldTransitioning = false;
+    this.showStageBanner(world);
     this.saveUserSettings();
+  }
+
+  private showStageBanner(world: WorldDefinition): void {
+    this.clearStageBanner();
+    if (!world.banner) return;
+    this.stageBanner = {
+      id: ++this.stageBannerSeq,
+      stage: world.banner.stage,
+      title: world.banner.title
+    };
+    this.stageBannerTimeout = setTimeout(() => {
+      this.stageBanner = null;
+      this.stageBannerTimeout = null;
+    }, STAGE_BANNER_MS);
+  }
+
+  private clearStageBanner(): void {
+    if (this.stageBannerTimeout) {
+      clearTimeout(this.stageBannerTimeout);
+      this.stageBannerTimeout = null;
+    }
+    this.stageBanner = null;
   }
 
   /** From one world straight to another, arriving where the way from this one comes in. */
@@ -1870,6 +1899,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       game.scene.stop(WORLD_SCENE_KEY);
       game.scene.wake(HOUSE_SCENE_KEY);
       this.isOutside = false;
+      this.clearStageBanner();
       // Key-ups that happened while the house slept were never seen.
       this.pressedArrowKeys.clear();
       this.placePetAtDoormat();

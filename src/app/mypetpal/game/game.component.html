@@ -105,6 +105,13 @@
 
   <app-game-toast [message]="toastMessage" [icon]="toastIcon"></app-game-toast>
 
+  @for (banner of stageBanner ? [stageBanner] : []; track banner.id) {
+    <div class="stage-banner" role="status" aria-live="polite">
+      <div class="stage-banner-label">{{ banner.stage }}</div>
+      <div class="stage-banner-title">{{ banner.title }}</div>
+    </div>
+  }
+
   <app-game-tutorial-overlay
     [visible]="showTutorial"
     [tutorialStep]="currentTutorialStep"

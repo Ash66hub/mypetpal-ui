@@ -21,6 +21,12 @@ export interface WorldExit {
   card: ExitCard;
 }
 
+/** Shown briefly in the center of the screen whenever the pet enters this stage. */
+export interface StageBanner {
+  stage: string;
+  title: string;
+}
+
 /**
  * A place outside the pet's house: its map, who lives there, its story and what's special about it.
  * Everything here is data except `features`; WorldScene draws any world from its definition. To add
@@ -28,6 +34,8 @@ export interface WorldExit {
  */
 export interface WorldDefinition {
   id: string;
+  /** Title shown in the center each time the pet enters this stage. */
+  banner?: StageBanner;
   /** The map; one character per tile, see WORLD_LEGEND. */
   rows: readonly string[];
   /** Where the pet arrives. */

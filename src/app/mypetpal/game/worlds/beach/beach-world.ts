@@ -20,6 +20,7 @@ const DOCK = findTile('d', BEACH_ROWS);
 /** Stage 2: the beach across the river. */
 export const BEACH: WorldDefinition = {
   id: 'beach',
+  banner: { stage: 'Stage 2', title: 'The Beach' },
   rows: BEACH_ROWS,
   entry: DOCK,
   backgroundColor: '#1f84a0',
