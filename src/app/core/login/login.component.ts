@@ -305,12 +305,16 @@ export class LoginComponent implements OnInit {
       this.snackbarService.openSnackbarWithAction('Log in successful!');
       this.cleanUpOAuthCallbackUrl();
       navigationStarted = await this.routeAfterAuthentication();
-    } catch {
+    } catch (error) {
+      const httpError = error as HttpErrorResponse;
+      console.error('Google sign-in failed', httpError);
       this.googleLoginFailed = true;
       this.loading = false;
-      this.snackbarService.openSnackbarWithAction(
-        'Google sign-in could not be completed.'
-      );
+      const message =
+        typeof httpError?.error === 'string' && httpError.error.trim()
+          ? httpError.error
+          : 'Google sign-in could not be completed.';
+      this.snackbarService.openSnackbarWithAction(message);
     } finally {
       if (!navigationStarted) {
         this.loading = false;

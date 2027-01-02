@@ -136,7 +136,7 @@ export class BackgroundMusicService {
       return;
     }
 
-    const fadeMs = 600;
+    const fadeMs = 2200;
     const token = ++this.fadeToken;
     const startJingle = () => {
       if (token !== this.fadeToken) {
@@ -167,7 +167,7 @@ export class BackgroundMusicService {
     if (this.fallbackAudio && !this.fallbackAudio.paused) {
       const audio = this.fallbackAudio;
       const startVol = audio.volume;
-      const steps = 12;
+      const steps = 28;
       let step = 0;
       this.fadeTimer = window.setInterval(() => {
         if (token !== this.fadeToken) {

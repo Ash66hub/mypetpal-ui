@@ -3,6 +3,7 @@ import { LoginService } from './login.service';
 import { User } from '../../../shared/user/user';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { SocialAuthService } from './social-auth.service';
+import { BackgroundMusicService } from '../../audio/background-music.service';
 
 @Injectable({
   providedIn: 'root'
@@ -15,7 +16,8 @@ export class LoginStreamService {
 
   constructor(
     private loginService: LoginService,
-    private socialAuthService: SocialAuthService
+    private socialAuthService: SocialAuthService,
+    private backgroundMusicService: BackgroundMusicService
   ) {}
 
   public async loginUser(user: User): Promise<void> {
@@ -221,6 +223,8 @@ export class LoginStreamService {
     localStorage.removeItem('hasLocalPassword');
     localStorage.removeItem('tokenExpiration');
     localStorage.removeItem(this.authSessionKey);
+    this.backgroundMusicService.applyPreferences(false, 0);
+    this.backgroundMusicService.setTrack(undefined);
     this.currentUserStream.next({});
     this.loggedOut$.next();
   }

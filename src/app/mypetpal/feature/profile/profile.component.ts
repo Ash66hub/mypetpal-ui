@@ -61,6 +61,8 @@ export class ProfileComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
+    this.backgroundMusicService.applyPreferences(false, 0);
+    this.backgroundMusicService.setTrack(undefined);
     this.loginStreamService.currentUserStream.subscribe((user: User) => {
       this.currentUser = user;
       this.userSettings = null;
