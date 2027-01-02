@@ -33,7 +33,7 @@ const TOASTS: Readonly<Record<Tide, [string, string]>> = {
   high: ['The tide is coming in!', '🌊']
 };
 const WASHED_BACK: [string, string] = [
-  'Splash! The waves carried you back to dry sand.',
+  'Wooosh! The waves carried you back to dry sand.',
   '💦'
 ];
 
