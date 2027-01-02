@@ -150,6 +150,7 @@ export class BoatCrossing implements WorldFeature {
       : tileCenter(this.route.landing).y;
     const sailSeconds = Math.abs(toY - boat.y) / SAIL_SPEED;
     context.beginCutscene(heading * LOOK_AHEAD);
+    context.playTransition();
     context.animatePet(heading === 1 ? 'walk_down' : 'walk_up');
     scene.tweens.chain({
       tweens: [

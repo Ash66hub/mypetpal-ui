@@ -185,6 +185,7 @@ export class Ferry implements WorldFeature {
     const home = tileCenter(this.options.home);
     this.petScale = pet.scaleX;
     context.beginCutscene(20);
+    context.playTransition();
     context.animatePet('walk_down');
     scene.tweens.chain({
       tweens: [

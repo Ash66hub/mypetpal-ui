@@ -1635,6 +1635,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       ({ message, icon }: { message: string; icon: string }) =>
         this.ngZone.run(() => this.showToast(message, icon))
     );
+    world.events.on(WORLD_EVENTS.TransitionStarted, () =>
+      this.ngZone.run(() => this.backgroundMusicService.playTransitionJingle())
+    );
     // The world may start while a chat box has focus; its arrow keys must stay off then too.
     world.events.on(Phaser.Scenes.Events.CREATE, () => {
       if (world.input?.keyboard) {
@@ -1817,6 +1820,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     this.game.scene.start(WORLD_SCENE_KEY, data);
     this.isWorldTransitioning = false;
     this.showStageBanner(world);
+    this.syncBackgroundMusic();
     this.saveUserSettings();
   }
 
@@ -1849,7 +1853,6 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     if (!game || !scene || !this.isOutside || this.isWorldTransitioning) return;
     const arrival = world.arrivals?.[this.currentWorld.id];
     this.isWorldTransitioning = true;
-    this.backgroundMusicService.playTransitionJingle();
     scene.freeze();
     scene.fadeOutThen(FLOOR_FADE_MS, () => {
       if (this.game !== game) {
@@ -1901,6 +1904,7 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
       game.scene.wake(HOUSE_SCENE_KEY);
       this.isOutside = false;
       this.clearStageBanner();
+      this.syncBackgroundMusic();
       // Key-ups that happened while the house slept were never seen.
       this.pressedArrowKeys.clear();
       this.placePetAtDoormat();
@@ -3771,7 +3775,9 @@ export class GameComponentCore implements OnInit, AfterViewInit, OnDestroy {
     const shouldPlayMusic =
       !!this.settings?.musicEnabled && !this.settings?.isMuted;
     const volume = this.settings?.musicVolume ?? 0.5;
+    const trackUrl = this.isOutside ? this.currentWorld?.musicUrl : undefined;
 
+    this.backgroundMusicService.setTrack(trackUrl);
     this.backgroundMusicService.applyPreferences(shouldPlayMusic, volume);
   }
 

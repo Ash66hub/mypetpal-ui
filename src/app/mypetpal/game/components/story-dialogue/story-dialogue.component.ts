@@ -8,8 +8,10 @@ import {
   OnChanges,
   OnDestroy,
   Output,
-  ViewChild
+  ViewChild,
+  inject
 } from '@angular/core';
+import { BackgroundMusicService } from '../../../../core/audio/background-music.service';
 import { TextRun, parseLine } from '../../story/dialogue-text';
 
 const TICK_MS = 22;
@@ -38,6 +40,7 @@ export class StoryDialogueComponent
   /** The player has read the line and wants to go on. */
   @Output() next = new EventEmitter<void>();
 
+  private readonly audio = inject(BackgroundMusicService);
   public runs: TextRun[] = [];
   public shown = 0;
   private length = 0;
@@ -55,6 +58,7 @@ export class StoryDialogueComponent
     this.stopTyping();
     this.runs = parseLine(this.line);
     this.length = graphemes(this.plainText).length;
+    this.audio.playDialogueChime();
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.shown = this.length;
       return;

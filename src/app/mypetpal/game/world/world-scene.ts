@@ -73,6 +73,8 @@ export const WORLD_EVENTS = {
   ToastRequested: 'world-toast-requested',
   /** One of the world's features has moved the story on; payload is { stepId }. */
   StepReached: 'world-step-reached',
+  /** A boat/ferry departure has started; time to play the transition jingle. */
+  TransitionStarted: 'world-transition-started',
   /** The world has faded in, on arriving or coming back from the exit, and the player is in control. */
   Ready: 'world-ready'
 } as const;
@@ -794,6 +796,7 @@ export class WorldScene extends Phaser.Scene {
         this.events.emit(WORLD_EVENTS.ToastRequested, { message, icon }),
       advance: stepId => this.events.emit(WORLD_EVENTS.StepReached, { stepId }),
       setObstacle: (tile, obstacle) => this.setObstacle(tile, obstacle),
+      playTransition: () => this.events.emit(WORLD_EVENTS.TransitionStarted),
       isInCutscene: () => this.inCutscene,
       holdForEvent: holding => {
         this.isHoldingForEvent = holding;

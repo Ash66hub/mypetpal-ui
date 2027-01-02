@@ -54,6 +54,8 @@ export interface WorldContext {
    * WorldTile.WaterCalm stops the pet, and -1 clears it. Nothing is drawn; that's up to the feature.
    */
   setObstacle(tile: TilePoint, obstacle: number): void;
+  /** Plays the short transition jingle (e.g. the moment the pet boards a boat or ferry). */
+  playTransition(): void;
   /** Whether something like a boat trip is on. */
   isInCutscene(): boolean;
   /**

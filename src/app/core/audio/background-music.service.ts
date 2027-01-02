@@ -3,24 +3,34 @@ import { Injectable } from '@angular/core';
 /**
  * Plays looping background music through the Web Audio API so mobile browsers
  * treat it as in-game audio rather than showing a lock-screen/notification
- * media player card. Falls back to HTMLAudioElement if decodeAudioData rejects
- * the .ogg format (e.g. older iOS Safari).
+ * media player card. Supports switching tracks per location (home, stages),
+ * caches decoded buffers per URL, and falls back to HTMLAudioElement if
+ * decodeAudioData rejects a format (e.g. .ogg on older iOS Safari).
  */
 @Injectable({
   providedIn: 'root'
 })
 export class BackgroundMusicService {
-  private readonly trackUrl =
+  private readonly defaultTrackUrl =
     'https://awntqvnovwpwyxiqexfr.supabase.co/storage/v1/object/public/mypetpal-music/lofi-track-1.ogg';
   private context: AudioContext | null = null;
   private gainNode: GainNode | null = null;
-  private buffer: AudioBuffer | null = null;
+  private readonly buffers = new Map<string, AudioBuffer>();
+  private readonly loadPromises = new Map<
+    string,
+    Promise<AudioBuffer | null>
+  >();
+  private readonly unsupportedUrls = new Set<string>();
   private source: AudioBufferSourceNode | null = null;
-  private loadPromise: Promise<AudioBuffer | null> | null = null;
   private fallbackAudio: HTMLAudioElement | null = null;
-  private webAudioUnsupported = false;
+  private fallbackUrl: string | null = null;
+  private targetUrl = this.defaultTrackUrl;
+  private playingUrl: string | null = null;
   private enabled = true;
   private volume = 0.5;
+  private transitionTimer: number | null = null;
+  private fadeTimer: number | null = null;
+  private fadeToken = 0;
 
   public applyPreferences(enabled: boolean, volume: number): void {
     this.enabled = enabled;
@@ -41,6 +51,23 @@ export class BackgroundMusicService {
     void this.play();
   }
 
+  /**
+   * Switches the looping background track (or back to the default home track
+   * when omitted). Cached buffers replay immediately without re-downloading.
+   */
+  public setTrack(url?: string | null): void {
+    const nextUrl = url || this.defaultTrackUrl;
+    if (this.targetUrl === nextUrl) {
+      return;
+    }
+
+    this.targetUrl = nextUrl;
+    this.stopAll();
+    if (this.enabled) {
+      void this.play();
+    }
+  }
+
   public unlockPlayback(): void {
     if (!this.enabled) {
       return;
@@ -54,15 +81,130 @@ export class BackgroundMusicService {
   }
 
   /**
-   * Plays a warm ~3.2s cozy arpeggio chime when travelling between stages.
-   * Synthesized via Web Audio API so it works offline on all devices (including iOS Safari).
+   * Plays a soft, low-volume Pokémon-style blip when a new dialogue line appears.
+   * Respects the player's music/mute preferences and volume.
    */
-  public playTransitionJingle(): void {
+  public playDialogueChime(): void {
     if (!this.enabled || this.volume <= 0) {
       return;
     }
 
-    const ctx = this.ensureContext(true);
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      return;
+    }
+
+    const trigger = () => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const peak = Math.min(0.1, this.volume * 0.14);
+
+      // Gentle upward pitch chirp reminiscent of classic handheld RPG dialogue boxes
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(760, now + 0.045);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(peak, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.085);
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => {
+        if (ctx.state === 'running') trigger();
+      });
+      return;
+    }
+
+    trigger();
+  }
+
+  /**
+   * Plays a warm ~3.2s cozy arpeggio chime when travelling between stages.
+   * Synthesized via Web Audio API so it works offline on all devices (including iOS Safari).
+   */
+  public playTransitionJingle(): void {
+    this.cancelFade();
+    if (!this.enabled || this.volume <= 0) {
+      this.stopAll();
+      return;
+    }
+
+    const fadeMs = 600;
+    const token = ++this.fadeToken;
+    const startJingle = () => {
+      if (token !== this.fadeToken) {
+        return;
+      }
+      this.stopAll();
+      if (!this.enabled || this.volume <= 0) {
+        return;
+      }
+      this.startTransitionChime();
+    };
+
+    if (this.source && this.gainNode && this.context) {
+      const now = this.context.currentTime;
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(
+        Math.max(0.0001, this.gainNode.gain.value),
+        now
+      );
+      this.gainNode.gain.exponentialRampToValueAtTime(
+        0.0001,
+        now + fadeMs / 1000
+      );
+      this.transitionTimer = window.setTimeout(startJingle, fadeMs);
+      return;
+    }
+
+    if (this.fallbackAudio && !this.fallbackAudio.paused) {
+      const audio = this.fallbackAudio;
+      const startVol = audio.volume;
+      const steps = 12;
+      let step = 0;
+      this.fadeTimer = window.setInterval(() => {
+        if (token !== this.fadeToken) {
+          this.cancelFade();
+          return;
+        }
+        step++;
+        audio.volume = Math.max(0, startVol * (1 - step / steps));
+        if (step >= steps) {
+          this.cancelFade();
+          startJingle();
+        }
+      }, fadeMs / steps);
+      return;
+    }
+
+    this.startTransitionChime();
+  }
+
+  private cancelFade(): void {
+    this.fadeToken++;
+    if (this.transitionTimer !== null) {
+      clearTimeout(this.transitionTimer);
+      this.transitionTimer = null;
+    }
+    if (this.fadeTimer !== null) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+  }
+
+  private startTransitionChime(): void {
+    if (!this.enabled || this.volume <= 0) {
+      return;
+    }
+
+    const ctx = this.ensureContext();
     if (!ctx) {
       return;
     }
@@ -75,7 +217,12 @@ export class BackgroundMusicService {
       master.connect(ctx.destination);
 
       // Gentle sailing chord progression: Cmaj9 arpeggio -> warm resolving high C
-      const notes: readonly [freq: number, start: number, dur: number, vol: number][] = [
+      const notes: readonly [
+        freq: number,
+        start: number,
+        dur: number,
+        vol: number
+      ][] = [
         [261.63, 0.0, 0.9, 0.35],   // C4
         [329.63, 0.14, 0.9, 0.32],  // E4
         [392.0, 0.28, 0.9, 0.32],   // G4
@@ -118,7 +265,6 @@ export class BackgroundMusicService {
         overtone.stop(now + start + dur + 0.05);
       }
 
-      // Soft sparkle shimmer tail
       window.setTimeout(() => master.disconnect(), 3600);
     };
 
@@ -149,11 +295,7 @@ export class BackgroundMusicService {
     }
   }
 
-  private ensureContext(forSynthesis = false): AudioContext | null {
-    if (!forSynthesis && this.webAudioUnsupported) {
-      return null;
-    }
-
+  private ensureContext(): AudioContext | null {
     if (this.context) {
       return this.context;
     }
@@ -163,7 +305,6 @@ export class BackgroundMusicService {
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
     if (!AudioCtx) {
-      this.webAudioUnsupported = true;
       return null;
     }
 
@@ -174,56 +315,72 @@ export class BackgroundMusicService {
     return this.context;
   }
 
-  private async loadBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
-    if (this.buffer) {
-      return this.buffer;
+  private async loadBuffer(
+    ctx: AudioContext,
+    url: string
+  ): Promise<AudioBuffer | null> {
+    const cached = this.buffers.get(url);
+    if (cached) {
+      return cached;
     }
 
-    if (!this.loadPromise) {
-      this.loadPromise = (async () => {
+    let pending = this.loadPromises.get(url);
+    if (!pending) {
+      pending = (async () => {
         try {
-          const response = await fetch(this.trackUrl);
+          const response = await fetch(url);
           if (!response.ok) {
+            this.loadPromises.delete(url);
             return null;
           }
           const arrayBuffer = await response.arrayBuffer();
-          this.buffer = await ctx.decodeAudioData(arrayBuffer);
-          return this.buffer;
+          const decoded = await ctx.decodeAudioData(arrayBuffer);
+          this.buffers.set(url, decoded);
+          return decoded;
         } catch (error) {
           console.warn(
-            'Web Audio could not decode background music, falling back to <audio>:',
+            `Web Audio could not decode ${url}, falling back to <audio>:`,
             error
           );
-          this.webAudioUnsupported = true;
+          this.unsupportedUrls.add(url);
+          this.loadPromises.delete(url);
           return null;
         }
       })();
+      this.loadPromises.set(url, pending);
     }
 
-    return this.loadPromise;
+    return pending;
   }
 
-  private ensureFallbackAudio(): HTMLAudioElement {
-    if (!this.fallbackAudio) {
+  private ensureFallbackAudio(url: string): HTMLAudioElement {
+    if (!this.fallbackAudio || this.fallbackUrl !== url) {
+      if (this.fallbackAudio) {
+        this.fallbackAudio.pause();
+      }
       this.preferAmbientAudioSession();
-      this.fallbackAudio = new Audio(this.trackUrl);
+      this.fallbackAudio = new Audio(url);
       this.fallbackAudio.loop = true;
       this.fallbackAudio.preload = 'auto';
+      this.fallbackUrl = url;
     }
     this.fallbackAudio.volume = this.volume;
     return this.fallbackAudio;
   }
 
-  private async playFallback(): Promise<void> {
-    if (!this.enabled) {
+  private async playFallback(url: string): Promise<void> {
+    if (!this.enabled || this.targetUrl !== url) {
       return;
     }
 
-    const audio = this.ensureFallbackAudio();
+    const audio = this.ensureFallbackAudio(url);
     this.preferAmbientAudioSession();
 
     try {
       await audio.play();
+      if (this.targetUrl === url) {
+        this.playingUrl = url;
+      }
     } catch (error) {
       const errorName = error instanceof DOMException ? error.name : '';
       if (errorName !== 'NotAllowedError' && errorName !== 'AbortError') {
@@ -233,6 +390,15 @@ export class BackgroundMusicService {
   }
 
   private stopAll(): void {
+    this.cancelFade();
+    this.playingUrl = null;
+
+    if (this.gainNode && this.context) {
+      const now = this.context.currentTime;
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(this.volume, now);
+    }
+
     if (this.source) {
       try {
         this.source.stop();
@@ -246,6 +412,7 @@ export class BackgroundMusicService {
     if (this.fallbackAudio) {
       this.fallbackAudio.pause();
       this.fallbackAudio.currentTime = 0;
+      this.fallbackAudio.volume = this.volume;
     }
   }
 
@@ -254,11 +421,17 @@ export class BackgroundMusicService {
       return;
     }
 
+    const url = this.targetUrl;
     this.preferAmbientAudioSession();
+
+    if (this.unsupportedUrls.has(url)) {
+      await this.playFallback(url);
+      return;
+    }
 
     const ctx = this.ensureContext();
     if (!ctx || !this.gainNode) {
-      await this.playFallback();
+      await this.playFallback(url);
       return;
     }
 
@@ -271,31 +444,39 @@ export class BackgroundMusicService {
       }
     }
 
-    if (!this.enabled || ctx.state !== 'running') {
+    if (!this.enabled || ctx.state !== 'running' || this.targetUrl !== url) {
       return;
     }
 
     this.gainNode.gain.value = this.volume;
 
-    if (this.source) {
+    if (this.source && this.playingUrl === url) {
       return;
     }
 
-    const buffer = await this.loadBuffer(ctx);
-    if (this.webAudioUnsupported) {
-      await this.playFallback();
+    const buffer = await this.loadBuffer(ctx, url);
+    if (this.unsupportedUrls.has(url)) {
+      await this.playFallback(url);
       return;
     }
 
-    if (!buffer || !this.enabled || this.source || ctx.state !== 'running') {
+    if (
+      !buffer ||
+      !this.enabled ||
+      ctx.state !== 'running' ||
+      this.targetUrl !== url ||
+      (this.source && this.playingUrl === url)
+    ) {
       return;
     }
 
+    this.stopAll();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
     source.connect(this.gainNode);
     source.start(0);
     this.source = source;
+    this.playingUrl = url;
   }
 }

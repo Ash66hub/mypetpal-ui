@@ -21,6 +21,8 @@ const DOCK = findTile('d', BEACH_ROWS);
 export const BEACH: WorldDefinition = {
   id: 'beach',
   banner: { stage: 'Stage 2', title: 'The Beach' },
+  musicUrl:
+    'https://awntqvnovwpwyxiqexfr.supabase.co/storage/v1/object/public/mypetpal-music/stage-2-beach.mp3',
   rows: BEACH_ROWS,
   entry: DOCK,
   backgroundColor: '#1f84a0',

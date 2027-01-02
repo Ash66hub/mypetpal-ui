@@ -14,6 +14,8 @@ const DOCK = findTile('d', MEADOW_ROWS);
 export const MEADOW: WorldDefinition = {
   id: 'meadow',
   banner: { stage: 'Stage 1', title: 'The Meadow' },
+  musicUrl:
+    'https://awntqvnovwpwyxiqexfr.supabase.co/storage/v1/object/public/mypetpal-music/stage-1-meadow.mp3',
   rows: MEADOW_ROWS,
   entry: { col: FRONT_DOOR.col, row: FRONT_DOOR.row + 1 },
   // Sailing back from the beach, the pet gets out onto the dock

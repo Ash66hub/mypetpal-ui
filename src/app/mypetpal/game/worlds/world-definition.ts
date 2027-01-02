@@ -36,6 +36,8 @@ export interface WorldDefinition {
   id: string;
   /** Title shown in the center each time the pet enters this stage. */
   banner?: StageBanner;
+  /** Optional background music track URL played while in this stage. */
+  musicUrl?: string;
   /** The map; one character per tile, see WORLD_LEGEND. */
   rows: readonly string[];
   /** Where the pet arrives. */
