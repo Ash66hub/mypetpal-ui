@@ -398,8 +398,8 @@ export const BEACH_STORY = defineStory({
         HeardTale: {
           ...say(
             'The **Lighthouse Key**? Oh yeah, Skipper gave it to me to hold. Like, three summers ago. Duuude.',
-            "I'll totally give it back. But first... you gotta beat my friend **Shelly the crab** in a **Crab Race**! 🦀",
-            `She's the fastest crab on the beach. Get **${RACE_SCORE} points** before she crosses the line!`
+            "Actually, my friend **Shelly the crab**'s been super bored lately with no real competition. She's been sulking by the tide pools all week. 🦀",
+            `Tell you what: give her some real competition in a **Crab Race**. Hit **${RACE_SCORE} points** before she crosses the line and the key's all yours!`
           ),
           challenge: {
             minigame: 'crab-race',

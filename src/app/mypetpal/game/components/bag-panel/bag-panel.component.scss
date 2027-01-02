@@ -114,6 +114,16 @@
   font-size: 1.8rem;
 }
 
+.item[data-item='driftwood'] .item-icon {
+  background: rgba(140, 180, 195, 0.14);
+
+  .item-glyph {
+    display: inline-block;
+    filter: saturate(0.32) brightness(1.22) hue-rotate(18deg);
+    transform: scaleX(-1) rotate(-8deg);
+  }
+}
+
 .item-info {
   flex: 1;
   min-width: 0;

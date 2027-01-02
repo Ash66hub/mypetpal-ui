@@ -81,7 +81,7 @@ const CATALOG = {
   driftwood: {
     name: 'Driftwood',
     icon: '🪵',
-    description: 'Washed up by the high tide. For the lighthouse stairs.',
+    description: 'Pale, salt-worn wood washed up by the high tide.',
     maxQuantity: 99
   },
   'message-bottle': {

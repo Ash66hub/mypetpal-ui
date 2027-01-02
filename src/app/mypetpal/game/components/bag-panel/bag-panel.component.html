@@ -28,7 +28,9 @@
   <div class="items custom-scrollbar">
     @for (id of carried; track id) {
       <div class="item" [attr.data-item]="id">
-        <div class="item-icon" aria-hidden="true">{{ items[id].icon }}</div>
+        <div class="item-icon" aria-hidden="true">
+          <span class="item-glyph">{{ items[id].icon }}</span>
+        </div>
         <div class="item-info">
           <span class="item-name">{{ items[id].name }}</span>
           <span class="item-desc">{{ items[id].description }}</span>
