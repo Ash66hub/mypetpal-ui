@@ -332,7 +332,7 @@ function drawTile(
       break;
 
     case WorldTile.Dock:
-      px(0, 0, C.water, ART_GRID, ART_GRID);
+      px(0, 0, C.woodDark, ART_GRID, ART_GRID);
       for (let y = 0; y < ART_GRID; y += 4) {
         px(1, y, C.woodLight, 14, 1);
         px(1, y + 1, C.wood, 14, 2);
