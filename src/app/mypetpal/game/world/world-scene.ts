@@ -41,6 +41,7 @@ import {
 } from './npcs';
 import {
   NPC_FACING_FRAMES,
+  ensureNpcIdleAnim,
   ensureNpcTexture,
   npcTextureKey
 } from './npc-sprites';
@@ -464,8 +465,23 @@ export class WorldScene extends Phaser.Scene {
   }
 
   preload(): void {
-    // The characters are recoloured pets, so their sprite sheets are needed.
-    for (const sheet of new Set(this.options.world.npcs.map(npc => npc.look.sheet))) {
+    const { id: worldId, npcs } = this.options.world;
+    // Load pre-baked per-NPC spritesheets for this stage, and source sheets for recoloured NPCs.
+    const sheets = new Set<string>();
+    for (const npc of npcs) {
+      if (npc.spritePath) {
+        const key = npcTextureKey(worldId, npc.id);
+        if (!this.textures.exists(key)) {
+          this.load.spritesheet(key, npc.spritePath, {
+            frameWidth: 32,
+            frameHeight: 32
+          });
+        }
+      } else {
+        sheets.add(npc.look.sheet);
+      }
+    }
+    for (const sheet of sheets) {
       if (!this.textures.exists(sheet)) {
         this.load.spritesheet(sheet, `/assets/${sheet}.png`, {
           frameWidth: 32,
@@ -1131,7 +1147,11 @@ export class WorldScene extends Phaser.Scene {
     const { id: worldId, npcs } = this.options.world;
     for (const def of npcs) {
       const key = npcTextureKey(worldId, def.id);
-      ensureNpcTexture(this, key, def.look);
+      if (def.spritePath) {
+        if (this.textures.exists(key)) ensureNpcIdleAnim(this, key);
+      } else {
+        ensureNpcTexture(this, key, def.look);
+      }
       if (!this.textures.exists(key)) continue;
       const feet = npcFeet(def);
       const sprite = this.add
