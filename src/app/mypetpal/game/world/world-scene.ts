@@ -699,6 +699,14 @@ export class WorldScene extends Phaser.Scene {
     this.updateBeatMarker();
     if (!talking) {
       this.canTalkAt = this.time.now + TALK_AGAIN_MS;
+      const npc = this.talkTarget;
+      if (npc) {
+        npc.turnBack?.remove();
+        npc.turnBack = this.time.delayedCall(NPC_LOOK_MS, () => {
+          npc.turnBack = null;
+          this.faceNpc(npc, npc.def.facing);
+        });
+      }
       return;
     }
     this.stopPet();
@@ -707,8 +715,24 @@ export class WorldScene extends Phaser.Scene {
     const pet = this.pet;
     if (!npc || !pet) return;
     npc.sleepCloud?.setVisible(false);
-    this.turnNpcTo(npc, { x: pet.x, y: pet.y + PET_FOOT_OFFSET });
+    const petFeet = { x: pet.x, y: pet.y + PET_FOOT_OFFSET };
+    npc.turnBack?.remove();
+    npc.turnBack = null;
+    this.faceNpc(npc, facingToward(petFeet.x - npc.feet.x, petFeet.y - npc.feet.y));
+    this.facePet(facingToward(npc.feet.x - petFeet.x, npc.feet.y - petFeet.y));
     for (const bubble of npc.bubbles) bubble.setVisible(false);
+  }
+
+  /** Faces the player's pet a given direction while stopped in conversation. */
+  private facePet(facing: Facing): void {
+    const pet = this.pet;
+    if (!pet) return;
+    if (facing === 'down') {
+      this.playAnimation('idle');
+    } else {
+      pet.anims.stop();
+      pet.setFrame(NPC_FACING_FRAMES[facing]);
+    }
   }
 
   /** Brings the pet back from the exit to wherever it left from. */
