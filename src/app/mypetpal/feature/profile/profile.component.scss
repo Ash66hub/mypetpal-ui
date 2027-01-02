@@ -3,7 +3,7 @@
     box-sizing: border-box;
     display: flex;
     justify-content: center;
-    padding: 24px;
+    padding: 24px max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
     background:
         radial-gradient(circle at 15% 8%, rgba(88, 225, 208, 0.15), transparent 40%),
         radial-gradient(circle at 82% 14%, rgba(255, 127, 163, 0.16), transparent 42%),

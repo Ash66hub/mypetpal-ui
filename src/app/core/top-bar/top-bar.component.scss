@@ -2,7 +2,7 @@
     height: 100%;
     display: flex;
     align-items: center;
-    padding: env(safe-area-inset-top) 20px 0;
+    padding: env(safe-area-inset-top) max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
     box-sizing: border-box;
     gap: 12px; // Space between logos
     background: linear-gradient(180deg, #242d62 0%, #161c45 100%) !important;

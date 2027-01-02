@@ -1,10 +1,10 @@
 .level-bar-container {
 	position: fixed;
-	top: 100px;
+	top: calc(var(--top-bar-height) + 16px);
 	left: 50%;
 	transform: translateX(-50%);
 	z-index: 1200;
-	width: 90%;
+	width: min(92%, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
 	max-width: 480px;
 	pointer-events: auto;
 
@@ -137,6 +137,44 @@
 						margin-bottom: 0;
 					}
 				}
+			}
+		}
+	}
+}
+
+@media (max-width: 480px) {
+	.level-bar-container {
+		top: calc(var(--top-bar-height) + 10px);
+		width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+
+		.level-bar-content {
+			padding: 8px 10px;
+			gap: 8px;
+
+			.level-info {
+				min-width: 58px;
+
+				.level-badge {
+					font-size: 9px;
+				}
+
+				.level-name {
+					font-size: 9px;
+				}
+			}
+
+			.exp-bar-wrapper {
+				height: 20px;
+
+				.exp-text {
+					font-size: 8px;
+				}
+			}
+
+			.exp-info-wrapper .exp-info-btn {
+				width: 24px;
+				height: 24px;
+				font-size: 12px;
 			}
 		}
 	}

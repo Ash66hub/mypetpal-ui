@@ -1,6 +1,6 @@
 .toast {
   position: fixed;
-  top: 172px;
+  top: calc(var(--top-bar-height) + 92px);
   left: 50%;
   transform: translateX(-50%);
   // Above the side tabs and panels, the dialogue box, the exit card and the tutorial

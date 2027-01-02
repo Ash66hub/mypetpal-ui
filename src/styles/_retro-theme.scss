@@ -1,4 +1,5 @@
 :root {
+  --top-bar-height: calc(68px + env(safe-area-inset-top));
   --retro-font-display: 'Press Start 2P', monospace;
   --retro-font-body: 'Nunito', 'Trebuchet MS', sans-serif;
   --retro-bg-night: #10122b;

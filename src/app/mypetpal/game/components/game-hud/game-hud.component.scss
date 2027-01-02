@@ -43,7 +43,7 @@
 
 .visit-mode-status {
     position: fixed;
-    top: 164px;
+    top: calc(var(--top-bar-height) + 88px);
     left: 50%;
     transform: translateX(-50%);
     z-index: 140;
@@ -65,8 +65,8 @@
 
 .zoom-controls {
     position: absolute;
-    bottom: 96px;
-    right: 30px;
+    bottom: max(96px, calc(76px + env(safe-area-inset-bottom)));
+    right: max(30px, env(safe-area-inset-right));
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -138,8 +138,8 @@
 
 .save-status {
     position: fixed;
-    top: 80px;
-    right: 24px;
+    top: calc(var(--top-bar-height) + 12px);
+    right: max(24px, env(safe-area-inset-right));
     z-index: 2500;
     background: linear-gradient(180deg, #2a3169 0%, #1b214f 100%);
     padding: 8px;
@@ -165,7 +165,7 @@
     }
 
     .visit-mode-status {
-        top: 156px;
+        top: calc(var(--top-bar-height) + 74px);
         max-width: calc(100vw - 24px);
         padding: 4px 8px;
         font-size: 8px;
@@ -173,8 +173,8 @@
     }
 
     .zoom-controls {
-        right: 12px;
-        bottom: 88px;
+        right: max(12px, env(safe-area-inset-right));
+        bottom: max(88px, calc(64px + env(safe-area-inset-bottom)));
 
         button {
             width: 38px;
@@ -191,8 +191,8 @@
 
     .mobile-joystick-container {
         position: absolute;
-        bottom: 88px;
-        left: 20px;
+        bottom: max(88px, calc(64px + env(safe-area-inset-bottom)));
+        left: max(20px, env(safe-area-inset-left));
         display: block;
         z-index: 100;
         pointer-events: auto;

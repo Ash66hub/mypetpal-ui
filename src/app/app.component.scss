@@ -25,12 +25,12 @@
 }
 
 .server-down-banner {
-    height: 40px;
+    min-height: 40px;
     width: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0 16px;
+    padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
     box-sizing: border-box;
     background: linear-gradient(90deg, #8f1d28 0%, #b82d3a 100%);
     color: #ffe8ea;
@@ -68,7 +68,7 @@
 
 app-top-bar{
     display: block;
-    height: calc(68px + env(safe-area-inset-top));
+    height: var(--top-bar-height);
     width: 100%;
     overflow: hidden;
     position: relative;
@@ -76,7 +76,7 @@ app-top-bar{
 }
 
 .app-body {
-    height: calc(100% - 68px - env(safe-area-inset-top));
+    height: calc(100% - var(--top-bar-height));
     width: 100%;
     overflow: hidden;
     position: relative;
@@ -97,7 +97,7 @@ app-top-bar{
     }
 
     &.with-banner {
-        height: calc(100% - 108px - env(safe-area-inset-top));
+        height: calc(100% - var(--top-bar-height) - 40px);
     }
 
     &.full-screen.with-banner {

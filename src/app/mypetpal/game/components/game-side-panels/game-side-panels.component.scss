@@ -1,9 +1,9 @@
 .left-panels-wrapper {
   position: fixed;
-  top: 68px;
+  top: var(--top-bar-height);
   left: 0;
-  height: calc(100vh - 68px);
-  width: 320px;
+  height: calc(100% - var(--top-bar-height));
+  width: min(320px, calc(100vw - 64px));
   z-index: 2000;
   pointer-events: none;
   display: flex;
@@ -48,6 +48,6 @@
 
 @media (max-width: 768px) {
   .left-panels-wrapper {
-    width: 70vw;
+    width: min(74vw, calc(100vw - 64px));
   }
 }

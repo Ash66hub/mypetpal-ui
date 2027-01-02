@@ -59,8 +59,8 @@ img.pixelated {
 }
 
 .toast-top-right {
-	top: 98px !important;
-	right: 16px !important;
+	top: calc(var(--top-bar-height) + 18px) !important;
+	right: max(16px, env(safe-area-inset-right)) !important;
 }
 
 .app-snackbar-toast-container {
@@ -77,8 +77,8 @@ img.pixelated {
 
 @media (max-width: 768px) {
 	.toast-top-right {
-		top: 86px !important;
-		right: 12px !important;
+		top: calc(var(--top-bar-height) + 12px) !important;
+		right: max(12px, env(safe-area-inset-right)) !important;
 	}
 
 	.app-snackbar-toast-container {
@@ -90,8 +90,8 @@ img.pixelated {
 
 @media (max-width: 480px) {
 	.toast-top-right {
-		top: 82px !important;
-		right: 8px !important;
+		top: calc(var(--top-bar-height) + 10px) !important;
+		right: max(8px, env(safe-area-inset-right)) !important;
 	}
 
 	.app-snackbar-toast-container {
