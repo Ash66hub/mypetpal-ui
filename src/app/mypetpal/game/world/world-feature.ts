@@ -56,6 +56,11 @@ export interface WorldContext {
   setObstacle(tile: TilePoint, obstacle: number): void;
   /** Whether something like a boat trip is on. */
   isInCutscene(): boolean;
+  /**
+   * Stops the pet in place and hides story prompts while a short world moment plays (such as a
+   * character jumping out in surprise). Doesn't move the pet or start a cutscene.
+   */
+  holdForEvent(holding: boolean): void;
 }
 
 /** What a feature can do with one of the world's characters. */

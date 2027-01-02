@@ -413,6 +413,7 @@ export class WorldScene extends Phaser.Scene {
   private talkPromptBox: Phaser.GameObjects.Rectangle | null = null;
   private talkTarget: PlacedNpc | null = null;
   private isTalking = false;
+  private isHoldingForEvent = false;
   private canTalkAt = 0;
   /** One of the world's features has taken over from the player. */
   private inCutscene = false;
@@ -457,6 +458,7 @@ export class WorldScene extends Phaser.Scene {
     this.talkPromptBox = null;
     this.talkTarget = null;
     this.isTalking = false;
+    this.isHoldingForEvent = false;
     this.canTalkAt = 0;
     this.inCutscene = false;
   }
@@ -593,7 +595,14 @@ export class WorldScene extends Phaser.Scene {
     for (const npc of this.npcs)
       this.updateChatBubbles(npc.sprite, npc.bubbles);
     this.updateSleepClouds();
-    if (!pet || this.isLeaving || this.isTalking || this.inCutscene) return;
+    if (
+      !pet ||
+      this.isLeaving ||
+      this.isTalking ||
+      this.isHoldingForEvent ||
+      this.inCutscene
+    )
+      return;
     const body = pet.body as Phaser.Physics.Arcade.Body;
 
     let dx = 0;
@@ -659,7 +668,10 @@ export class WorldScene extends Phaser.Scene {
       ({ def }) => def.id === this.story.beatNpcId
     );
     this.beatMarker?.setVisible(
-      !!npc && this.story.isBeatMarked && !this.isTalking
+      !!npc &&
+        this.story.isBeatMarked &&
+        !this.isTalking &&
+        !this.isHoldingForEvent
     );
     if (npc) this.beatMarker?.setPosition(npc.sprite.x, npc.sprite.y - 19);
   }
@@ -743,6 +755,14 @@ export class WorldScene extends Phaser.Scene {
       advance: stepId => this.events.emit(WORLD_EVENTS.StepReached, { stepId }),
       setObstacle: (tile, obstacle) => this.setObstacle(tile, obstacle),
       isInCutscene: () => this.inCutscene,
+      holdForEvent: holding => {
+        this.isHoldingForEvent = holding;
+        this.updateBeatMarker();
+        if (holding) {
+          this.stopPet();
+          this.talkPrompt?.setVisible(false);
+        }
+      },
       talkTo: npcId => {
         const npc = this.npcs.find(({ def }) => def.id === npcId);
         if (!npc || npc.hidden) return;

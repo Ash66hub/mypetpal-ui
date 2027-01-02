@@ -59,8 +59,10 @@ export class Stowaway implements WorldFeature {
     this.hasJumped = true;
     const feet = this.context.petFeet();
     const distance = Math.hypot(feet.x - this.boat.x, feet.y - this.boat.y);
+    const shouldJump = distance <= SURPRISE_RANGE * WORLD_TILE_SIZE;
+    if (shouldJump) this.context.holdForEvent(true);
     this.npc.setHidden(false);
-    if (distance <= SURPRISE_RANGE * WORLD_TILE_SIZE) this.jumpOut(this.npc);
+    if (shouldJump) this.jumpOut(this.npc);
   }
 
   /** From the boat, in an arc over the dock, down onto their tile. */
@@ -91,9 +93,10 @@ export class Stowaway implements WorldFeature {
           duration: 90,
           yoyo: true
         });
-        scene.time.delayedCall(TALK_DELAY_MS, () =>
-          this.context.talkTo(this.options.npcId)
-        );
+        scene.time.delayedCall(TALK_DELAY_MS, () => {
+          this.context.holdForEvent(false);
+          this.context.talkTo(this.options.npcId);
+        });
       }
     });
   }
