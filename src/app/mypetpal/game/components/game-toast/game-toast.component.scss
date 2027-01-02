@@ -16,12 +16,13 @@
   border-radius: 8px;
   box-shadow: 0 4px 0 rgba(55, 10, 31, 0.7);
   color: #ffe4eb;
-  font-family: var(--retro-font-body);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  line-height: 1.4;
+  font-family: var(--retro-font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.6;
   text-align: center;
+  text-transform: uppercase;
   // It's only for reading, so what's under it can still be tapped
   pointer-events: none;
   animation: toast-in 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
